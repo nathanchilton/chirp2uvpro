@@ -85,9 +85,9 @@ class BtechParser(BaseParser):
 
                 'scan': find_col(['scan']),
                 'talk_around': find_col(['talk_around', 'ta']),
-                'pre_de_emph_bypass': find_col(['pre_de_emph_bypass', 'pre_emphasis']),
+                'pre_de_emph_bypass': find_col(['pre_de_emph_bypass', 'predeemphbypass', 'pre_emphasis']),
                 'sign': find_col(['sign']),
-                'tx_dis': find_col(['tx_dis', 'transmit_disable']),
+                'tx_dis': find_col(['tx_dis', 'txdis', 'transmit_disable']),
                 'bclo': find_col(['bclo']),
                 'mute': find_col(['mute']),
                 'rx_mod': find_col(['rx_modulation', 'rx_mode', 'Mode']),
@@ -148,7 +148,7 @@ class BtechParser(BaseParser):
                     
                     ch.bandwidth_hz = int(float(row[col_map['bandwidth']])) if col_map['bandwidth'] and not pd.isna(row[col_map['bandwidth']]) else 25000
                     
-                    for flag in ['scan', 'talk_around', 'pre_de_ph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
+                    for flag in ['scan', 'talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
                         col = col_map.get(flag)
                         if col and not pd.isna(row[col]):
                             setattr(ch, flag, is_true(row[col]))
