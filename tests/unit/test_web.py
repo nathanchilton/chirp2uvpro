@@ -102,7 +102,7 @@ def test_names_are_escaped_in_results_and_history(new_visitor):
 def test_internal_errors_are_not_shown(new_visitor, monkeypatch):
     def fail(*args):
         raise RuntimeError("secret path /srv")
-    monkeypatch.setattr(routes, "convert_format", fail)
+    monkeypatch.setattr(routes, "convert", fail)
     client = new_visitor()
     for response in (upload(client), client.post("/api/convert/paste", data={"content": CHIRP})):
         assert response.status_code == 500

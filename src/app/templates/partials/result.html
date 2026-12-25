@@ -1,3 +1,43 @@
+{% if warning %}
+<div class="alert alert-warning mb-3">{{ warning }}</div>
+{% endif %}
+<div class="mb-3">
+    <h3 id="preview-title">Check your channels</h3>
+    <div class="channel-preview" tabindex="0" role="region" aria-labelledby="preview-title">
+        <table>
+            <thead>
+                <tr>
+                    <th scope="col">#</th>
+                    <th scope="col">Name</th>
+                    <th scope="col">RX (MHz)</th>
+                    <th scope="col">TX (MHz)</th>
+                    <th scope="col">RX tone</th>
+                    <th scope="col">TX tone</th>
+                    <th scope="col">Mode</th>
+                    <th scope="col">Bandwidth</th>
+                    <th scope="col">Power</th>
+                    <th scope="col">Problems</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr{% if row.problems %} class="has-problem"{% endif %}>
+                    <td>{{ row.number }}</td>
+                    <td>{{ row.name }}</td>
+                    <td>{{ row.rx }}</td>
+                    <td>{{ row.tx }}</td>
+                    <td>{{ row.rx_tone }}</td>
+                    <td>{{ row.tx_tone }}</td>
+                    <td>{{ row.mode }}</td>
+                    <td>{{ row.bandwidth }}</td>
+                    <td>{{ row.power }}</td>
+                    <td>{{ row.problems | join('; ') }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
 <div class="mb-3">
     <label class="form-label" for="converted-output">Result:</label>
     <textarea class="form-control" id="converted-output" rows="15" readonly role="textbox">{{ output }}</textarea>
@@ -10,6 +50,3 @@
     </div>
     {% endif %}
 </div>
-{% if warning %}
-<div class="alert alert-warning mt-2 mb-0">{{ warning }}</div>
-{% endif %}

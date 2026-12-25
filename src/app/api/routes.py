@@ -5,7 +5,8 @@ import time
 import uuid
 from flask import Blueprint, current_app, request, jsonify, render_template
 from werkzeug.exceptions import HTTPException
-from converter.logic import convert_format, ConversionError
+from converter.logic import convert, ConversionError
+from converter.preview import preview_rows
 from app.visitor import visitor_id
 from database import DATA_DIR, get_db_connection
 
@@ -61,14 +62,15 @@ def alert(message, status, level='danger'):
     return render_template('partials/alert.html', message=message, level=level), status
 
 def convert_request(content, form):
-    """Converts using the formats named in a request. Returns (output, warning)."""
+    """Converts using the formats named in a request. Returns (output, warning, preview rows)."""
     input_format = form.get('input_format', 'auto')
     output_format = form.get('output_format', 'btech')
     if input_format not in INPUT_FORMATS:
         raise ConversionError('Unsupported input format')
     if output_format not in OUTPUT_FORMATS:
         raise ConversionError('Unsupported output format')
-    return convert_format(content, input_format, output_format)
+    result = convert(content, input_format, output_format)
+    return result.output, result.warning, preview_rows(result.channels, output_format)
 
 @api_bp.route('/convert/upload', methods=['POST'])
 def upload_file():
@@ -79,7 +81,7 @@ def upload_file():
         return alert('No selected file', 400)
     
     try:
-        output_csv, warning = convert_request(decode_upload(file.read()), request.form)
+        output_csv, warning, rows = convert_request(decode_upload(file.read()), request.form)
         
         if not output_csv:
             return alert('Conversion produced no content', 200, 'info')
@@ -99,6 +101,7 @@ def upload_file():
             output=output_csv,
             output_filename=output_filename,
             warning=warning,
+            rows=rows,
         )
         
     except ConversionError as e:
@@ -116,7 +119,7 @@ def paste_conversion():
         if not content:
             return alert('No content provided', 400)
         
-        output_csv, warning = convert_request(content, data)
+        output_csv, warning, rows = convert_request(content, data)
         
         if not output_csv:
             return alert('Conversion produced no content', 200, 'info')
@@ -128,6 +131,7 @@ def paste_conversion():
             message='Content pasted and converted successfully!',
             output=output_csv,
             warning=warning,
+            rows=rows,
         )
 
     except ConversionError as e:

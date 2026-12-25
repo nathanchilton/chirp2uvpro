@@ -1,3 +1,4 @@
+from typing import NamedTuple
 from .parsers import (
     ClipboardParser,
     ChirpParser,
@@ -6,6 +7,7 @@ from .parsers import (
     BtechGenerator,
     ClipboardGenerator
 )
+from .preview import channel_problems
 from .utils import read_csv_rows
 
 CONTENT_PREFIXES = [
@@ -42,7 +44,7 @@ def collect_warnings(channels: list, generator) -> str | None:
     """Combines parser and generator warnings into one message, one warning per line."""
     names_by_warning = {}
     for number, ch in enumerate(channels, start=1):
-        for warning in ch.warnings:
+        for warning in channel_problems(ch):
             names_by_warning.setdefault(warning, []).append(ch.name or f"channel {number}")
 
     lines = []
@@ -118,10 +120,20 @@ def internal_to_clipboard(channels: list) -> tuple[str, str | None]:
     except Exception as e:
         return "", str(e)
 
+class Conversion(NamedTuple):
+    output: str
+    warning: str | None
+    channels: list
+
 def convert_format(content: str, input_format: str, output_format: str) -> tuple[str, str | None]:
     """Unified conversion function that handles any supported format combination."""
+    result = convert(content, input_format, output_format)
+    return result.output, result.warning
+
+def convert(content: str, input_format: str, output_format: str) -> Conversion:
+    """Like convert_format, but also returns the channels, to preview them."""
     if not content:
-        return "", None
+        return Conversion("", None, [])
 
     if input_format == 'auto':
         input_format = detect_format(content)
@@ -144,7 +156,7 @@ def convert_format(content: str, input_format: str, output_format: str) -> tuple
             raise ConversionError(f"Unsupported input format: {input_format}")
 
         if not channels:
-            return "", None
+            return Conversion("", None, [])
         
         # 2. Generate from channels
         if output_format == 'chirp':
@@ -156,7 +168,7 @@ def convert_format(content: str, input_format: str, output_format: str) -> tuple
         else:
             raise ConversionError(f"Unsupported output format: {output_format}")
 
-        return generator.generate(channels), collect_warnings(channels, generator)
+        return Conversion(generator.generate(channels), collect_warnings(channels, generator), channels)
 
     except Exception as e:
         raise ConversionError(str(e))

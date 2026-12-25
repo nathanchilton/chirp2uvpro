@@ -307,3 +307,44 @@ button {
 .hidden {
     display: none;
 }
+
+.channel-preview {
+    max-height: 420px;
+    overflow: auto;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+.channel-preview table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.channel-preview th,
+.channel-preview td {
+    padding: 6px 12px;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.channel-preview td:last-child {
+    white-space: normal;
+    min-width: 200px;
+}
+
+.channel-preview th {
+    position: sticky;
+    top: 0;
+    background-color: var(--card-bg);
+}
+
+.channel-preview .has-problem {
+    background-color: rgba(251, 191, 36, 0.1);
+}
+
+.channel-preview .has-problem td:last-child {
+    color: var(--warning);
+}
