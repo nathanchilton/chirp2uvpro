@@ -1,8 +1,9 @@
 import pandas as pd
 import io
-from typing import List, Dict, Any
+from typing import List
 from .base import BaseParser, BaseGenerator
 from .chirp import ChirpParser
+from .clipboard import channel_from_share_data
 from .models import Channel
 from .utils import (
     format_freq_to_hz,
@@ -13,6 +14,7 @@ from .utils import (
     format_number_to_str,
     is_true,
     duplex_from_freqs,
+    unusable_tone_warnings,
 )
 
 class BtechParser(BaseParser):
@@ -55,14 +57,14 @@ class BtechParser(BaseParser):
                 if isinstance(data, list):
                     # If it's a list of channels directly
                     for ch_data in data:
-                        channels.append(self._parse_channel_append(ch_data))
+                        channels.append(channel_from_share_data(ch_data))
                 elif isinstance(data, dict):
                     # If it's a dict with 'chs' key
                     for ch_data in data.get('chs', []):
-                        channels.append(self._parse_channel_append(ch_data))
+                        channels.append(channel_from_share_data(ch_data))
                 return channels
             
-            df = pd.read_csv(io.StringIO(content))
+            df = pd.read_csv(io.StringIO(content), dtype=str)
             if df.empty:
                 return []
 
@@ -128,10 +130,14 @@ class BtechParser(BaseParser):
 
                     ch.tx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['tx_sub_audio']]) if col_map['tx_sub_audio'] and not pd.isna(row[col_map['tx_sub_audio']]) else 0.0
                     ch.rx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['rx_sub_audio']]) if col_map['rx_sub_audio'] and not pd.isna(row[col_map['rx_sub_audio']]) else 0.0
-                    if col_map['rx_freq'] and (pd.isna(row[col_map['rx_freq']]) or row[col_map['rx_freq']] == 0):
+                    if col_map['rx_freq'] and format_freq_to_hz(row[col_map['rx_freq']]) == 0:
                         ch.rx_sub_audio_hz = ch.tx_sub_audio_hz
                     else:
                         ch.rx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['rx_sub_audio']]) if col_map['rx_sub_audio'] and not pd.isna(row[col_map['rx_sub_audio']]) else 0
+
+                    ch.warnings += unusable_tone_warnings(*(
+                        row[col_map[key]] for key in ('tx_sub_audio', 'rx_sub_audio') if col_map[key]
+                    ))
 
                     ch.tx_power = normalize_power(str(row[col_map['tx_power']])) if col_map['tx_power'] and not pd.isna(row[col_map['tx_power']]) else 'M'
                     
@@ -158,39 +164,6 @@ class BtechParser(BaseParser):
         except Exception as e:
             print(f"Error parsing Btest CSV: {fmt_err(e)}")
             return []
-
-    def _parse_channel_append(self, ch_data: Dict[str, Any]) -> Channel:
-        ch = Channel()
-        ch.name = ch_data.get('n', '')
-        tx_f = format_freq_to_hz(ch_data.get('tf', ch_data.get('f', 0)))
-        rx_f = format_freq_to_hz(ch_data.get('rf', ch_data.get('d', 0)))
-        ch.tx_freq_hz = float(tx_f)
-        ch.rx_freq_hz = float(rx_f)
-        ch.tx_sub_audio_hz = format_sub_audio_to_hz(ch_data.get('ts', ch_data.get('t', 0)))
-        if rx_f == 0:
-            ch.rx_freq_hz = ch.tx_freq_hz
-            ch.rx_sub_audio_hz = ch.tx_sub_audio_hz
-        else:
-            ch.rx_sub_audio_hz = format_sub_audio_to_hz(ch_data.get('dt', 0))
-        
-        scan_val = ch_data.get('s')
-        if scan_val is not None:
-            ch.scan = is_true(scan_val)
-        else:
-            ch.scan = False
-            
-        ch.tx_power = normalize_power(ch_data.get('p', 'M')) if 'p' in ch_data else 'M'
-        ch.bandwidth_hz = 25000
-        ch.talk_around = False
-        ch.pre_de_emph_bypass = False
-        ch.sign = False
-        ch.tx_dis = False
-        ch.bclo = False
-        ch.mute = False
-        rx_mod = ch_data.get('m', 'FM')
-        ch.rx_modulation = 'FM' if rx_mod == 'FM' else 'AM'
-        ch.tx_modulation = 'FM' if rx_mod == 'FM' else 'AM'
-        return ch
 
 def fmt_err(e):
     return str(e)

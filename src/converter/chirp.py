@@ -11,6 +11,7 @@ from .utils import (
     normalize_power,
     is_true,
     read_csv_rows,
+    is_dcs_code,
     tx_freq_from_duplex,
     duplex_from_freqs
 )
@@ -44,8 +45,7 @@ class ChirpParser(BaseParser):
             except ValueError:
                 ch.bandwidth_hz = 25000
 
-            ch.tx_sub_audio_hz = float(format_sub_audio_to_hz(row.get('rtonefreq', 0)))
-            ch.rx_sub_audio_hz = float(format_sub_audio_to_hz(row.get('ctonefreq', row.get('ctonef', 0))))
+            self._parse_tones(ch, row)
 
             ch.tx_power = row.get('power') or 'M'
             ch.skip = is_true(row.get('skip', ''))
@@ -83,6 +83,53 @@ class ChirpParser(BaseParser):
         ch.tx_freq_hz = tx_freq_from_duplex(ch.rx_freq_hz, duplex, offset_hz)
         ch.duplex, ch.offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
 
+    def _parse_tones(self, ch, row):
+        """Tone says which of the tone and code columns apply; the rest hold unused defaults.
+
+        This follows split_tone_encode() in CHIRP's chirp_common.py.
+        """
+        mode = row.get('tone', '').lower()
+        # A file with only one of the two tone columns uses it for both, as CHIRP does.
+        # Older versions of this converter wrote cToneFreq as "cToneF".
+        ctone = row.get('ctonefreq', row.get('ctonef', row.get('rtonefreq')))
+        rtone = row.get('rtonefreq', ctone)
+        dtcs = row.get('dtcscode')
+
+        if mode in ('', 'none'):
+            return
+        if mode == 'tone':
+            tx, rx = ('tone', rtone), None
+        elif mode == 'tsql':
+            tx = rx = ('tone', ctone)
+        elif mode == 'dtcs':
+            tx = rx = ('dtcs', dtcs)
+        elif mode == 'cross' and '->' in row.get('crossmode', ''):
+            tx_kind, rx_kind = row['crossmode'].lower().split('->', 1)
+            tx = {'tone': ('tone', rtone), 'dtcs': ('dtcs', dtcs)}.get(tx_kind)
+            rx = {'tone': ('tone', ctone), 'dtcs': ('dtcs', row.get('rxdtcscode', dtcs))}.get(rx_kind)
+        else:
+            # Includes TSQL-R and DTCS-R, which mute the receiver when the tone is present
+            ch.warnings.append(f"Tone mode '{row['tone']}' isn't supported, so no tones are set")
+            return
+
+        ch.tx_sub_audio_hz = self._tone_value(ch, tx)
+        ch.rx_sub_audio_hz = self._tone_value(ch, rx)
+
+        polarity = row.get('dtcspolarity', '').upper().ljust(2, 'N')
+        if (tx and tx[0] == 'dtcs' and polarity[0] == 'R') or (rx and rx[0] == 'dtcs' and polarity[1] == 'R'):
+            ch.warnings.append("Reversed DCS polarity can't be carried over, so the normal code is used")
+
+    def _tone_value(self, ch, tone):
+        if tone is None:
+            return 0.0
+        kind, text = tone
+        value = float(format_sub_audio_to_hz(text))
+        # Tones and DCS codes share a field, so a tone that looks like a code can't be stored
+        if value == 0 or is_dcs_code(value) != (kind == 'dtcs'):
+            ch.warnings.append(f"Unusable {'DCS code' if kind == 'dtcs' else 'tone'} '{text or ''}' was left out")
+            return 0.0
+        return value
+
 class ChirpGenerator(BaseGenerator):
     def generate(self, channels: List[Channel]) -> str:
         if not channels:
@@ -103,29 +150,13 @@ class ChirpGenerator(BaseGenerator):
             ch_row['Duplex'] = '' if duplex == 'none' else duplex
             ch_row['Offset'] = f'{offset_hz / 1_000_000:.6f}'
 
-            tx_sub = ch.tx_sub_audio_hz
-            if tx_sub > 0:
-                ch_row['Tone'] = 'Tone'
-                ch_row['rToneFreq'] = tx_sub
-            else:
-                ch_row['Tone'] = 'None'
-                ch_row['rToneFreq'] = 0.0
+            ch_row.update(self._tone_columns(ch.tx_sub_audio_hz, ch.rx_sub_audio_hz))
 
-            rx_sub = ch.rx_sub_audio_hz
-            if rx_sub > 0:
-                ch_row['cToneF'] = rx_sub
-            else:
-                ch_row['cToneF'] = 0.0
-            
             ch_row['Mode'] = 'FM' if ch.rx_modulation == 'FM' else 'AM'
             ch_row['TStep'] = ch.bandwidth_hz / 1000
             ch_row['Power'] = format_power_to_chirp(ch.tx_power)
             
             ch_row.update({
-                 'DtcsCode': '023',
-                 'DtcsPolarity': 'NN',
-                 'RxDtcsCode': '023',
-                 'CrossMode': 'Tone->Tone',
                  'Skip': '1' if ch.skip else '0',
                  'Scan': '1' if ch.scan else '0',
                  'TalkAround': '1' if ch.talk_around else '0',
@@ -147,7 +178,7 @@ class ChirpGenerator(BaseGenerator):
             return ""
             
         output_df = pd.DataFrame(rows)
-        chirp_cols = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneF', 'DtcsCode', 'DtcsPolarity', 'RxDtcsCode', 'CrossMode', 'Mode', 'TStep', 'Skip', 'Power', 'Comment', 'URCALL', 'RPT1CALL', 'RPT2CALL', 'DVCODE', 'Scan', 'TalkAround', 'Mute', 'Sign', 'TxDis', 'Bclo', 'PreDeEmphBypass']
+        chirp_cols = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneFreq', 'DtcsCode', 'DtcsPolarity', 'RxDtcsCode', 'CrossMode', 'Mode', 'TStep', 'Skip', 'Power', 'Comment', 'URCALL', 'RPT1CALL', 'RPT2CALL', 'DVCODE', 'Scan', 'TalkAround', 'Mute', 'Sign', 'TxDis', 'Bclo', 'PreDeEmphBypass']
         
         for col in chirp_cols:
             if col not in output_df.columns:
@@ -158,4 +189,33 @@ class ChirpGenerator(BaseGenerator):
             output_df.insert(0, 'Location', range(len(output_df)))
 
         return output_df.to_csv(index=False)
+
+    def _tone_columns(self, tx, rx):
+        """The reverse of _parse_tones. Unused columns get CHIRP's own defaults."""
+        columns = {
+            'Tone': '', 'rToneFreq': '88.5', 'cToneFreq': '88.5', 'DtcsCode': '023',
+            'DtcsPolarity': 'NN', 'RxDtcsCode': '023', 'CrossMode': 'Tone->Tone'
+        }
+        if not tx and not rx:
+            return columns
+
+        tx_kind = '' if not tx else 'DTCS' if is_dcs_code(tx) else 'Tone'
+        rx_kind = '' if not rx else 'DTCS' if is_dcs_code(rx) else 'Tone'
+        if tx_kind == 'Tone' and not rx:
+            columns['Tone'] = 'Tone'
+        elif tx == rx:
+            columns['Tone'] = 'TSQL' if tx_kind == 'Tone' else 'DTCS'
+        else:
+            columns['Tone'] = 'Cross'
+            columns['CrossMode'] = f'{tx_kind}->{rx_kind}'
+
+        if tx_kind == 'Tone':
+            columns['rToneFreq'] = f'{tx:.1f}'
+        elif tx_kind == 'DTCS':
+            columns['DtcsCode'] = f'{int(tx):03d}'
+        if rx_kind == 'Tone':
+            columns['cToneFreq'] = f'{rx:.1f}'
+        elif rx_kind == 'DTCS':
+            columns['RxDtcsCode'] = f'{int(rx):03d}'
+        return columns
 

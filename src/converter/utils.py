@@ -74,29 +74,57 @@ def duplex_from_freqs(tx_hz, rx_hz):
         return 'split', tx_hz
     return ('+' if shift > 0 else '-'), abs(shift)
 
+# Standard DCS codes, from CHIRP's chirp_common.DTCS_CODES. None of them is also a CTCSS tone.
+DCS_CODES = frozenset((
+    23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74, 114, 115, 116, 122, 125, 131,
+    132, 134, 143, 145, 152, 155, 156, 162, 165, 172, 174, 205, 212, 223, 225, 226, 243, 244, 245,
+    246, 251, 252, 255, 261, 263, 265, 266, 271, 274, 306, 311, 315, 325, 331, 332, 343, 346, 351,
+    356, 364, 365, 371, 411, 412, 413, 423, 431, 432, 445, 446, 452, 454, 455, 462, 464, 465, 466,
+    503, 506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627, 631, 632, 654, 662, 664, 703, 712,
+    723, 731, 732, 734, 743, 754,
+))
+
+def is_ctcss_tone(value):
+    """True if a value is a CTCSS tone in Hz."""
+    return 60 <= value <= 300 and value not in DCS_CODES
+
+def is_dcs_code(value):
+    """True if a sub-audio value is a DCS code (three octal digits), not a CTCSS tone."""
+    return (0 < value <= 777 and value == int(value) and set(str(int(value))) <= set('01234567')
+            and not is_ctcss_tone(value))
+
 def format_sub_audio_to_hz(sub_audio_val):
-    """Converts sub-audio frequency to Hz. Assumes kHz if < 3.0, else Hz."""
+    """Converts a sub-audio value to CTCSS Hz, or to the number of a DCS code.
+
+    Below 3 is assumed to be kHz. The UV-Pro app stores tones as Hz x 100 (13180 is
+    131.8 Hz), which is always far above the highest DCS code, 777.
+    Returns 0.0 for anything that is neither.
+    """
     try:
         if pd.isna(sub_audio_val):
             return 0.0
         f = float(sub_audio_val)
         if f < 3.0: # Assumes kHz
-            f = f * 1000
-        
-        # Now f is in Hz.
-        # Valid if:
-        # 1. It's an integer (DCS code)
-        # 2. It's in the CTCSS range (e.g., 60-300 Hz)
-        
-        is_ctcss = 60 <= f <= 300
-        is_dcs = f.is_integer()
-        
-        if is_ctcss or is_dcs:
-            return f
-        else:
-            return 0.0
+            f = round(f * 1000, 1)
+        elif 6000 <= f <= 30000: # Hz x 100
+            f = f / 100
+
+        return f if is_ctcss_tone(f) or is_dcs_code(f) else 0.0
     except (ValueError, TypeError):
         return 0.0
+
+def unusable_tone_warnings(*sub_audio_vals):
+    """Returns a warning for each value format_sub_audio_to_hz had to drop."""
+    return [
+        f"Unusable tone or DCS code '{val}' was left out"
+        for val in sub_audio_vals
+        if val is not None and str(val).strip().lower() not in ('', '0', '0.0', 'nan', 'none')
+        and format_sub_audio_to_hz(val) == 0
+    ]
+
+def format_sub_audio_for_app(value):
+    """Converts CTCSS Hz or a DCS code to the UV-Pro app's number: tones are Hz x 100."""
+    return int(value) if is_dcs_code(value) else round(value * 100)
 
 def format_freq_to_mhz(freq_val):
     """Converts frequency to MHz."""

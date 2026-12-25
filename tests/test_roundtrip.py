@@ -20,8 +20,8 @@ class TestLosslessRoundTrip(unittest.TestCase):
                 location='Test Loc',
                 tx_freq_hz=462000000.0,
                 rx_freq_hz=462000000.0,
-                tx_sub_audio_hz=1000.0,
-                rx_sub_audio_hz=1000.0,
+                tx_sub_audio_hz=100.0,
+                rx_sub_audio_hz=100.0,
                 tx_power='M',
                 bandwidth_hz=25000,
                 scan=True,
@@ -42,7 +42,7 @@ class TestLosslessRoundTrip(unittest.TestCase):
         chirp_channels = self.btech_parser.parse(btech_content)
         self.assertEqual(len(chirp_channels), 1)
         self.assertEqual(chirp_channels[0].tx_freq_hz, 462000000.0)
-        self.assertEqual(chirp_channels[0].tx_sub_audio_hz, 1000.0)
+        self.assertEqual(chirp_channels[0].tx_sub_audio_hz, 100.0)
         self.assertEqual(chirp_channels[0].name, 'Test Channel')
         self.assertEqual(chirp_channels[0].skip, False)
         self.assertEqual(chirp_channels[0].location, 'Test Loc')
@@ -53,7 +53,7 @@ class TestLosslessRoundTrip(unittest.TestCase):
         btech_channels_back = self.chirp_parser.parse(chirp_content)
         self.assertEqual(len(btech_channels_back), 1)
         self.assertEqual(btech_channels_back[0].tx_freq_hz, 462000000.0)
-        self.assertEqual(btech_channels_back[0].tx_sub_audio_hz, 1000.0)
+        self.assertEqual(btech_channels_back[0].tx_sub_audio_hz, 100.0)
         self.assertEqual(btech_channels_back[0].name, 'Test Channel')
         self.assertEqual(btech_channels_back[0].skip, False)
         self.assertEqual(btech_channels_back[0].location, 'Test Loc')

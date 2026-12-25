@@ -1,13 +1,14 @@
 import pytest
 from src.converter.logic import internal_to_clipboard
+from src.converter.models import Channel
 
 def test_internal_to_clipboard_json():
-    channels = [{'name': 'Test', 'tx_freq_hz': 146740000.0, 'rx_freq_hz': 146740000.0}]
+    channels = [Channel(name='Test', tx_freq_hz=146140000.0, rx_freq_hz=146740000.0, tx_power='H')]
     output, error = internal_to_clipboard(channels)
     assert error is None
     assert '"n": "Test"' in output
-    assert '"tf": 146.74' in output
-    assert '"rf": 146.74' in output
+    assert '"tf": "146.140"' in output
+    assert '"rf": "146.740"' in output
 
 def test_internal_to_clipboard_empty():
     output, error = internal_to_clipboard([])
