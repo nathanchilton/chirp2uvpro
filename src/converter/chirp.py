@@ -9,8 +9,22 @@ from .utils import (
     format_power_to_btech,
     format_power_to_chirp,
     normalize_power,
-    is_true
+    is_true,
+    read_csv_rows,
+    is_dcs_code,
+    tx_freq_from_duplex,
+    duplex_from_freqs
 )
+
+# Modes the UV-Pro can use, as (modulation, bandwidth in Hz)
+CHIRP_MODES = {
+    '': ('FM', 25000),
+    'F': ('FM', 25000),
+    'FM': ('FM', 25000),
+    'NFM': ('FM', 12500),
+    'AM': ('AM', 25000),
+    'NAM': ('AM', 12500),
+}
 
 class ChirpParser(BaseParser):
     def parse(self, content: str) -> List[Channel]:
@@ -24,140 +38,143 @@ class ChirpParser(BaseParser):
                 content = content[len(prefix):].lstrip()
                 break
         
-        try:
-            df = pd.read_csv(io.StringIO(content))
-            if df.empty:
+        channels = []
+        for row in read_csv_rows(content):
+            # Without a Frequency column this isn't a CHIRP file
+            if 'frequency' not in row:
                 return []
-            
-            channels = []
-            for _, row in df.iterrows():
-                ch = Channel()
-                ch.name = str(next((row[k] for k in ['Name', 'title', 'name'] if k in row and pd.notna(row[k])), ''))
-                ch.location = str(next((row[k] for k in ['Location', 'location', 'loc'] if k in row and pd.notna(row[k])), ''))
-                
-                tx_f_val = next((row[k] for k in ['Frequency', 'tx_freq', 'tx'] if k in row and pd.notna(row[k])), 0)
-                ch.tx_freq_hz = float(format_freq_to_hz(tx_f_val))
-                
-                rx_f_val = next((row[k] for k in ['rx_freq', 'rx_frequency', 'rx'] if k in row and pd.notna(row[k])), None)
-                duplex = 'none'
-                offset_hz = 0.0
-                
-                # Always try to get duplex and offset if they exist
-                duplex_val = row.get('Duplex', None)
-                if pd.notna(duplex_val):
-                    duplex = str(duplex_val).strip()
-                
-                offset_val = row.get('Offset', 0)
-                if pd.notna(offset_val):
-                    offset_hz = float(format_freq_to_hz(offset_val))
-                
-                if rx_f_val is not None:
-                    ch.rx_freq_hz = float(format_freq_to_hz(rx_f_val))
-                else:
-                    if duplex == '-':
-                        ch.rx_freq_hz = ch.tx_freq_hz - offset_hz
-                    elif duplex == '+':
-                        ch.rx_freq_hz = ch.tx_freq_hz + offset_hz
-                    else:
-                        ch.rx_freq_hz = ch.tx_freq_hz
-                
-                ch.offset_hz = offset_hz
-                ch.duplex = duplex
-                
-                try:
-                    bw_val = next((row[k] for k in ['TStep', 'bandwidth', 'bandwidth_hz', 'bandwidth(12500/25000)'] if k in row and pd.notna(row[k])), 25000.0)
-                    if bw_val < 3000: # Assumes kHz
-                        ch.bandwidth_hz = int(float(bw_val) * 1000)
-                    else: # Assumes Hz
-                        ch.bandwidth_hz = int(float(bw_val))
-                except:
-                    ch.bandwidth_hz = 25000
-                
-                # Parse TX sub-audio frequency independently
-                r_tone = next((row[k] for k in ['rToneFreq', 'ctonef', 'ctost', 'tx_sub_audio', 'rx_sub_audio', 'tx_sub_audio(CTCSS=freq/DCS=number)', 'rx_sub_audio(CTCSS=forDCS=number)'] if k in row and pd.notna(row[k])), 0)
-                ch.tx_sub_audio_hz = float(format_sub_audio_to_hz(r_tone)) if r_tone else 0.0
 
-                # Parse RX sub-audio frequency independently
-                rx_sub_val = next((row[k] for k in ['cToneF', 'cToneFreq', 'rx_sub_audio', 'ctcss', 'tx_sub_audio', 'rx_sub_audio(CTCSS=freq/DCS=number)', 'tx_sub_audio(CTCSS=freq/DCS=number)'] if k in row and pd.notna(row[k])), 0)
-                ch.rx_sub_audio_hz = float(format_sub_audio_to_hz(rx_sub_val)) if rx_sub_val else 0.0
+            ch = Channel()
+            ch.name = row.get('name', '')
+            ch.location = row.get('location', '')
+            self._parse_frequencies(ch, row)
 
-                
-                tx_p_val = next((row[k] for k in ['Power', 'tx_perm', 'p'] if k in row and pd.notna(row[k])), 'M')
-                ch.tx_power = tx_p_val
+            self._parse_mode(ch, row)
+            self._parse_tones(ch, row)
 
-                ch.skip = is_true(next((row[k] for k in ['Skip', 'skip'] if k in row and pd.notna(row[k])), False))
+            ch.tx_power = row.get('power') or 'M'
+            # CHIRP writes "S" for skip. Older versions of this converter wrote "1".
+            ch.skip = row.get('skip', '').upper() == 'S' or is_true(row.get('skip', ''))
 
-                # Handle flags
-                for flag in ['scan', 'talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
-                    col_name = None
-                    for variant in [flag, flag.replace('_', '').capitalize(), flag.replace('_', ' ').title().replace(' ', ''), 'PreDeEmphBypass']:
-                        if variant in df.columns:
-                            col_name = variant
-                            break
-                    if col_name and col_name in row and pd.notna(row[col_name]):
-                        setattr(ch, flag, is_true(row[col_name]))
-                    else:
-                        setattr(ch, flag, False)
+            # Flags aren't part of CHIRP's format. ChirpGenerator adds them (as "TalkAround").
+            for flag in ['scan', 'talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
+                value = row.get(flag.replace('_', ''), row.get(flag, ''))
+                if is_true(value):
+                    setattr(ch, flag, True)
 
-                ch.rx_modulation = 'FM' if next((row[k] for k in ['Mode', 'rx_modulation', 'rx_mode'] if k in row and pd.notna(row[k])), 'FM') == 'F' or next((row[k] for k in ['Mode', 'rx_modulation', 'rx_mode'] if k in row and pd.notna(row[k])), 'FM') == 'FM' else 'AM'
-                
-                channels.append(ch)
-            
-            return channels
-        except Exception as e:
-            print(f"Error parsing Chirp CSV: {e}")
-            return []
+            channels.append(ch)
+
+        return channels
+
+    def _parse_frequencies(self, ch, row):
+        """Frequency is the receive frequency; Duplex and Offset say where to transmit."""
+        ch.rx_freq_hz = float(format_freq_to_hz(row.get('frequency')))
+        duplex = row.get('duplex', '').lower()
+        offset_hz = float(format_freq_to_hz(row.get('offset')))
+
+        if duplex in ('', '0', 'none'):
+            duplex = ''
+        elif duplex == 'off':
+            ch.tx_dis = True
+        elif duplex in ('+', '-'):
+            if offset_hz == 0:
+                ch.warnings.append(f"Duplex is '{duplex}' but there is no Offset, so the channel is simplex")
+        elif duplex != 'split' or offset_hz == 0:
+            ch.warnings.append(f"Can't tell where to transmit (Duplex '{duplex}'), so transmit is disabled")
+            ch.tx_dis = True
+            duplex = ''
+
+        ch.tx_freq_hz = tx_freq_from_duplex(ch.rx_freq_hz, duplex, offset_hz)
+        ch.duplex, ch.offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
+
+    def _parse_mode(self, ch, row):
+        """Mode gives both modulation and bandwidth. TStep is only the tuning step."""
+        mode = row.get('mode', '').upper()
+        if mode not in CHIRP_MODES:
+            ch.warnings.append(f"Mode '{mode}' isn't supported, so the channel is set to FM")
+        ch.rx_modulation, ch.bandwidth_hz = CHIRP_MODES.get(mode, ('FM', 25000))
+        ch.tx_modulation = ch.rx_modulation
+
+    def _parse_tones(self, ch, row):
+        """Tone says which of the tone and code columns apply; the rest hold unused defaults.
+
+        This follows split_tone_encode() in CHIRP's chirp_common.py.
+        """
+        mode = row.get('tone', '').lower()
+        # A file with only one of the two tone columns uses it for both, as CHIRP does.
+        # Older versions of this converter wrote cToneFreq as "cToneF".
+        ctone = row.get('ctonefreq', row.get('ctonef', row.get('rtonefreq')))
+        rtone = row.get('rtonefreq', ctone)
+        dtcs = row.get('dtcscode')
+
+        if mode in ('', 'none'):
+            return
+        if mode == 'tone':
+            tx, rx = ('tone', rtone), None
+        elif mode == 'tsql':
+            tx = rx = ('tone', ctone)
+        elif mode == 'dtcs':
+            tx = rx = ('dtcs', dtcs)
+        elif mode == 'cross' and '->' in row.get('crossmode', ''):
+            tx_kind, rx_kind = row['crossmode'].lower().split('->', 1)
+            tx = {'tone': ('tone', rtone), 'dtcs': ('dtcs', dtcs)}.get(tx_kind)
+            rx = {'tone': ('tone', ctone), 'dtcs': ('dtcs', row.get('rxdtcscode', dtcs))}.get(rx_kind)
+        else:
+            # Includes TSQL-R and DTCS-R, which mute the receiver when the tone is present
+            ch.warnings.append(f"Tone mode '{row['tone']}' isn't supported, so no tones are set")
+            return
+
+        ch.tx_sub_audio_hz = self._tone_value(ch, tx)
+        ch.rx_sub_audio_hz = self._tone_value(ch, rx)
+
+        polarity = row.get('dtcspolarity', '').upper().ljust(2, 'N')
+        if (tx and tx[0] == 'dtcs' and polarity[0] == 'R') or (rx and rx[0] == 'dtcs' and polarity[1] == 'R'):
+            ch.warnings.append("Reversed DCS polarity can't be carried over, so the normal code is used")
+
+    def _tone_value(self, ch, tone):
+        if tone is None:
+            return 0.0
+        kind, text = tone
+        value = float(format_sub_audio_to_hz(text))
+        # Tones and DCS codes share a field, so a tone that looks like a code can't be stored
+        if value == 0 or is_dcs_code(value) != (kind == 'dtcs'):
+            ch.warnings.append(f"Unusable {'DCS code' if kind == 'dtcs' else 'tone'} '{text or ''}' was left out")
+            return 0.0
+        return value
 
 class ChirpGenerator(BaseGenerator):
     def generate(self, channels: List[Channel]) -> str:
         if not channels:
             return ""
             
+        # CHIRP rejects rows without a whole-number Location, and UV-Pro files have none
+        locations = [ch.location for ch in channels]
+        if not all(loc.isdecimal() for loc in locations) or len(set(locations)) < len(locations):
+            locations = range(1, len(channels) + 1)
+
         rows = []
-        for ch in channels:
+        for ch, location in zip(channels, locations):
             ch_row = {}
             ch_rel_name = ch.name
             ch_row['Name'] = ch_rel_name
-            ch_row['Location'] = ch.location
+            ch_row['Location'] = location
             
-            tx_f_hz = ch.tx_freq_hz
-            rx_f_hz = ch.rx_freq_hz
-            ch_row['Frequency'] = tx_f_hz / 1_000_000
-            
-            if tx_f_hz < rx_f_hz:
-                ch_row['Duplex'] = '+'
-                ch_row['Offset'] = (rx_f_hz - tx_f_hz) / 1_000_000
-            elif tx_f_hz > rx_f_hz:
-                ch_row['Duplex'] = '-'
-                ch_row['Offset'] = (tx_f_hz - rx_f_hz) / 1_000_000
-            else:
-                ch_row['Duplex'] = 'none'
-                ch_row['Offset'] = 0.0
-                
-            tx_sub = ch.tx_sub_audio_hz
-            if tx_sub > 0:
-                ch_row['Tone'] = 'Tone'
-                ch_row['rToneFreq'] = tx_sub
-            else:
-                ch_row['Tone'] = 'None'
-                ch_row['rToneFreq'] = 0.0
+            # Frequency is the receive frequency; Duplex and Offset say where to transmit
+            ch_row['Frequency'] = f'{ch.rx_freq_hz / 1_000_000:.6f}'
+            duplex, offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
+            if ch.tx_dis:
+                duplex, offset_hz = 'off', 0.0
+            ch_row['Duplex'] = '' if duplex == 'none' else duplex
+            ch_row['Offset'] = f'{offset_hz / 1_000_000:.6f}'
 
-            rx_sub = ch.rx_sub_audio_hz
-            if rx_sub > 0:
-                ch_row['cToneF'] = rx_sub
-            else:
-                ch_row['cToneF'] = 0.0
-            
-            ch_row['Mode'] = 'FM' if ch.rx_modulation == 'FM' else 'AM'
-            ch_row['TStep'] = ch.bandwidth_hz / 1000
+            ch_row.update(self._tone_columns(ch.tx_sub_audio_hz, ch.rx_sub_audio_hz))
+
+            ch_row['Mode'] = ('N' if ch.bandwidth_hz <= 12500 else '') + ch.rx_modulation
+            ch_row['TStep'] = '5.00'
             ch_row['Power'] = format_power_to_chirp(ch.tx_power)
             
             ch_row.update({
-                 'DtcsCode': '023',
-                 'DtcsPolarity': 'NN',
-                 'RxDtcsCode': '023',
-                 'CrossMode': 'Tone->Tone',
-                 'Skip': '1' if ch.skip else '0',
+                 'Skip': 'S' if ch.skip else '',
                  'Scan': '1' if ch.scan else '0',
                  'TalkAround': '1' if ch.talk_around else '0',
                  'Mute': '1' if ch.mute else '0',
@@ -178,26 +195,42 @@ class ChirpGenerator(BaseGenerator):
             return ""
             
         output_df = pd.DataFrame(rows)
-        chirp_cols = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneF', 'DtcsCode', 'DtcsPolarity', 'RxDtcsCode', 'CrossMode', 'Mode', 'TStep', 'Skip', 'Power', 'Comment', 'URCALL', 'RPT1CALL', 'RPT2CALL', 'DVCODE', 'Scan', 'TalkAround', 'Mute', 'Sign', 'TxDis', 'Bclo', 'PreDeEmphBypass']
+        chirp_cols = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneFreq', 'DtcsCode', 'DtcsPolarity', 'RxDtcsCode', 'CrossMode', 'Mode', 'TStep', 'Skip', 'Power', 'Comment', 'URCALL', 'RPT1CALL', 'RPT2CALL', 'DVCODE', 'Scan', 'TalkAround', 'Mute', 'Sign', 'TxDis', 'Bclo', 'PreDeEmphBypass']
         
         for col in chirp_cols:
             if col not in output_df.columns:
                 output_df[col] = ''
         
         output_df = output_df[chirp_cols]
-        if 'Location' not in output_df.columns:
-            output_df.insert(0, 'Location', range(len(output_df)))
-            
-        def format_freq_for_chirp(f_val):
-            try:
-                f = float(f_val)
-                if f >= 1_000_000:
-                    return f / 1_000_000
-                return f
-            except:
-                return 0.0
-                
-        output_df['Frequency'] = output_df['Frequency'].apply(format_freq_for_chirp)
-        
+
         return output_df.to_csv(index=False)
+
+    def _tone_columns(self, tx, rx):
+        """The reverse of _parse_tones. Unused columns get CHIRP's own defaults."""
+        columns = {
+            'Tone': '', 'rToneFreq': '88.5', 'cToneFreq': '88.5', 'DtcsCode': '023',
+            'DtcsPolarity': 'NN', 'RxDtcsCode': '023', 'CrossMode': 'Tone->Tone'
+        }
+        if not tx and not rx:
+            return columns
+
+        tx_kind = '' if not tx else 'DTCS' if is_dcs_code(tx) else 'Tone'
+        rx_kind = '' if not rx else 'DTCS' if is_dcs_code(rx) else 'Tone'
+        if tx_kind == 'Tone' and not rx:
+            columns['Tone'] = 'Tone'
+        elif tx == rx:
+            columns['Tone'] = 'TSQL' if tx_kind == 'Tone' else 'DTCS'
+        else:
+            columns['Tone'] = 'Cross'
+            columns['CrossMode'] = f'{tx_kind}->{rx_kind}'
+
+        if tx_kind == 'Tone':
+            columns['rToneFreq'] = f'{tx:.1f}'
+        elif tx_kind == 'DTCS':
+            columns['DtcsCode'] = f'{int(tx):03d}'
+        if rx_kind == 'Tone':
+            columns['cToneFreq'] = f'{rx:.1f}'
+        elif rx_kind == 'DTCS':
+            columns['RxDtcsCode'] = f'{int(rx):03d}'
+        return columns
 

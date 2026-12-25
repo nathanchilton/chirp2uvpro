@@ -7,16 +7,16 @@ class TestBtechParserSubAudioCSV(unittest.TestCase):
         # CSV content where rf is missing (or 0), so rx_f should become tx_f
         # and rx_sub_audio_hz should also become tx_sub_audio_hz
         # Using a simple CSV format
-        csv_content = "title,tx_freq,rx_freq,tx_sub_audio,rx_sub_audio\nTest,462000000,0,1000,0"
+        csv_content = "title,tx_freq,rx_freq,tx_sub_audio,rx_sub_audio\nTest,462000000,0,10000,0"
         channels = parser.parse(csv_content)
         
         self.assertEqual(len(channels), 1)
         ch = channels[0]
         self.assertEqual(ch.tx_freq_hz, 462000000.0)
         self.assertEqual(ch.rx_freq_hz, 462000000.0)
-        self.assertEqual(ch.tx_sub_audio_hz, 1000.0)
+        self.assertEqual(ch.tx_sub_audio_hz, 100.0)
         # Ensure rx_sub_audio_hz is also synced when rf is 0
-        self.assertEqual(ch.rx_sub_audio_hz, 1000.0, "rx_sub_audio_hz should sync with tx_sub_audio_hz when rf is 0 in CSV")
+        self.assertEqual(ch.rx_sub_audio_hz, 100.0, "rx_sub_audio_hz should sync with tx_sub_audio_hz when rf is 0 in CSV")
 
 if __name__ == "__main__":
     unittest.main()

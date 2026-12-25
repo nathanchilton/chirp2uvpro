@@ -25,5 +25,7 @@ class Channel:
     mute: bool = False
     rx_modulation: str = "FM"
     tx_modulation: str = "FM"
+    # Problems found while parsing this channel, worth telling the user about
+    warnings: list = field(default_factory=list)
     # Extra fields that might be present in some formats
     extra_fields: dict = field(default_factory=dict)

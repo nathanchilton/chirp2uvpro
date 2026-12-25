@@ -20,8 +20,8 @@ class TestLosslessRoundTrip(unittest.TestCase):
                 location='Test Loc',
                 tx_freq_hz=462000000.0,
                 rx_freq_hz=462000000.0,
-                tx_sub_audio_hz=1000.0,
-                rx_sub_audio_hz=1000.0,
+                tx_sub_audio_hz=100.0,
+                rx_sub_audio_hz=100.0,
                 tx_power='M',
                 bandwidth_hz=25000,
                 scan=True,
@@ -39,24 +39,25 @@ class TestLosslessRoundTrip(unittest.TestCase):
         btech_content = self.btech_generator.generate(channels)
         
         # BTECH -> CHIRP
-        chirp_channels = self.chirp_parser.parse(btech_content)
+        chirp_channels = self.btech_parser.parse(btech_content)
         self.assertEqual(len(chirp_channels), 1)
         self.assertEqual(chirp_channels[0].tx_freq_hz, 462000000.0)
-        self.assertEqual(chirp_channels[0].tx_sub_audio_hz, 1000.0)
+        self.assertEqual(chirp_channels[0].tx_sub_audio_hz, 100.0)
         self.assertEqual(chirp_channels[0].name, 'Test Channel')
         self.assertEqual(chirp_channels[0].skip, False)
-        self.assertEqual(chirp_channels[0].location, 'Test Loc')
+        # The UV-Pro format has no location, and CHIRP requires a number
+        self.assertEqual(chirp_channels[0].location, '')
         
         chirp_content = self.chirp_generator.generate(chirp_channels)
         
         # CHIRP -> BTECH
-        btech_channels_back = self.btech_parser.parse(chirp_content)
+        btech_channels_back = self.chirp_parser.parse(chirp_content)
         self.assertEqual(len(btech_channels_back), 1)
         self.assertEqual(btech_channels_back[0].tx_freq_hz, 462000000.0)
-        self.assertEqual(btech_channels_back[0].tx_sub_audio_hz, 1000.0)
+        self.assertEqual(btech_channels_back[0].tx_sub_audio_hz, 100.0)
         self.assertEqual(btech_channels_back[0].name, 'Test Channel')
         self.assertEqual(btech_channels_back[0].skip, False)
-        self.assertEqual(btech_channels_back[0].location, 'Test Loc')
+        self.assertEqual(btech_channels_back[0].location, '1')
 
 if __name__ == "__main__":
     unittest.main()

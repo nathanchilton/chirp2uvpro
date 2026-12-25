@@ -1,21 +1,24 @@
+import csv
 import pandas as pd
 import io
-from typing import List, Dict, Any
+from typing import List
 from .base import BaseParser, BaseGenerator
+from .chirp import ChirpParser
+from .clipboard import channel_from_share_data
 from .models import Channel
 from .utils import (
     format_freq_to_hz,
     format_sub_audio_to_hz,
-    format_freq_to_mhz,
     format_power_to_btech,
     normalize_power,
-    format_number_to_str,
     is_true,
+    duplex_from_freqs,
+    unusable_tone_warnings,
+    format_sub_audio_for_app,
 )
 
 class BtechParser(BaseParser):
     def parse(self, content: str) -> List[Channel]:
-        print(f"DEBUG: content repr: {repr(content)}")
         if not content:
             return []
 
@@ -53,18 +56,22 @@ class BtechParser(BaseParser):
                 if isinstance(data, list):
                     # If it's a list of channels directly
                     for ch_data in data:
-                        channels.append(self._parse_channel_append(ch_data))
+                        channels.append(channel_from_share_data(ch_data))
                 elif isinstance(data, dict):
                     # If it's a dict with 'chs' key
                     for ch_data in data.get('chs', []):
-                        channels.append(self._parse_channel_append(ch_data))
+                        channels.append(channel_from_share_data(ch_data))
                 return channels
             
-            df = pd.read_csv(io.StringIO(content))
+            df = pd.read_csv(io.StringIO(content), dtype=str, keep_default_na=False, na_values=['', 'nan'])
             if df.empty:
                 return []
 
             cols = df.columns.tolist()
+            if not any('tx_freq' in col.lower() for col in cols):
+                # One Frequency column plus Duplex/Offset is CHIRP's layout, whatever the file is called
+                return ChirpParser().parse(content)
+
             def find_col(keywords):
                 for kw in keywords:
                     for col in cols:
@@ -81,7 +88,7 @@ class BtechParser(BaseParser):
                 'tx_sub_audio': find_col(['tx_sub_audio', 'ctcss', 'dcs', 'rToneFreq']),
                 'rx_sub_audio': find_col(['rx_sub_audio', 'ctcss', 'dcs', 'cToneF', 'cToneFreq']),
                 'tx_power': find_col(['tx_power', 'pad', 'power']),
-                'bandwidth': find_col(['bandwidth', 'TStep']),
+                'bandwidth': find_col(['bandwidth']),
 
                 'scan': find_col(['scan']),
                 'talk_around': find_col(['talk_around', 'ta']),
@@ -92,7 +99,6 @@ class BtechParser(BaseParser):
                 'mute': find_col(['mute']),
                 'rx_mod': find_col(['rx_modulation', 'rx_mode', 'Mode']),
                 'tx_mod': find_col(['tx_modulation', 'tx_mode', 'Mode']),
-                'offset': find_col(['offset', 'Offset']),
                 'duplex': find_col(['duplex', 'Duplex']),
             }
 
@@ -100,49 +106,37 @@ class BtechParser(BaseParser):
             for _, row in df.iterrows():
                 try:
                     ch = Channel()
-                    ch.name = str(row[col_map['name']]) if col_map['name'] and not pd.isna(row[col_map['name']]) else ''
+                    ch.name = unescape_name(str(row[col_map['name']])) if col_map['name'] and not pd.isna(row[col_map['name']]) else ''
                     ch.location = str(row[col_map['location']]) if col_map['location'] and not pd.isna(row[col_map['location']]) else ''
                     ch.skip = is_true(row[col_map['skip']]) if col_map['skip'] and not pd.isna(row[col_map['skip']]) else False
                     
                     tx_f = format_freq_to_hz(row[col_map['tx_freq']]) if col_map['tx_freq'] and not pd.isna(row[col_map['tx_freq']]) else 0
                     rx_f = format_freq_to_hz(row[col_map['rx_freq']]) if col_map['rx_freq'] and not pd.isna(row[col_map['rx_freq']]) else 0
                     
-                    if col_map['offset'] and not pd.isna(row[col_map['offset']]):
-                        offset_val = row[col_map['offset']]
-                        offset_f = format_freq_to_hz(offset_val)
-                        ch.offset_hz = float(offset_f)
-                        if col_map['duplex'] and not pd.isna(row[col_map['duplex']]):
-                            duplex = str(row[col_map['duplex']]).strip()
-                            ch.duplex = duplex
-                            if duplex == '-':
-                                rx_f = tx_f - offset_f
-                            elif duplex == '+':
-                                rx_f = tx_f + offset_f
-                        else:
-                            # If duplex is NaN, infer it from rx_f and tx_f
-                            if rx_f > tx_f:
-                                ch.duplex = '+'
-                                rx_f = tx_f + offset_f
-                            elif rx_f < tx_f:
-                                ch.duplex = '-'
-                                rx_f = tx_f - offset_f
-                            else:
-                                ch.duplex = 'none'
-                                rx_f = tx_f
-                    else:
-                        ch.offset_hz = 0.0
-                        ch.duplex = 'none'
-
                     if rx_f == 0:
                         rx_f = tx_f
                     ch.tx_freq_hz = float(tx_f)
                     ch.rx_freq_hz = float(rx_f)
+
+                    # Both frequencies are in the file, so duplex and offset only describe them
+                    ch.duplex, ch.offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
+                    file_duplex = str(row[col_map['duplex']]).strip() if col_map['duplex'] else ''
+                    if file_duplex in ('+', '-') and ch.duplex in ('+', '-') and file_duplex != ch.duplex:
+                        ch.warnings.append(
+                            "Duplex contradicts the TX and RX frequencies. Older versions of this converter "
+                            "swapped TX and RX: if it made this file, convert the original again"
+                        )
+
                     ch.tx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['tx_sub_audio']]) if col_map['tx_sub_audio'] and not pd.isna(row[col_map['tx_sub_audio']]) else 0.0
                     ch.rx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['rx_sub_audio']]) if col_map['rx_sub_audio'] and not pd.isna(row[col_map['rx_sub_audio']]) else 0.0
-                    if col_map['rx_freq'] and (pd.isna(row[col_map['rx_freq']]) or row[col_map['rx_freq']] == 0):
+                    if col_map['rx_freq'] and format_freq_to_hz(row[col_map['rx_freq']]) == 0:
                         ch.rx_sub_audio_hz = ch.tx_sub_audio_hz
                     else:
                         ch.rx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['rx_sub_audio']]) if col_map['rx_sub_audio'] and not pd.isna(row[col_map['rx_sub_audio']]) else 0
+
+                    ch.warnings += unusable_tone_warnings(*(
+                        row[col_map[key]] for key in ('tx_sub_audio', 'rx_sub_audio') if col_map[key]
+                    ))
 
                     ch.tx_power = normalize_power(str(row[col_map['tx_power']])) if col_map['tx_power'] and not pd.isna(row[col_map['tx_power']]) else 'M'
                     
@@ -170,76 +164,72 @@ class BtechParser(BaseParser):
             print(f"Error parsing Btest CSV: {fmt_err(e)}")
             return []
 
-    def _parse_channel_append(self, ch_data: Dict[str, Any]) -> Channel:
-        ch = Channel()
-        ch.name = ch_data.get('n', '')
-        tx_f = format_freq_to_hz(ch_data.get('tf', ch_data.get('f', 0)))
-        rx_f = format_freq_to_hz(ch_data.get('rf', ch_data.get('d', 0)))
-        ch.tx_freq_hz = float(tx_f)
-        ch.rx_freq_hz = float(rx_f)
-        ch.tx_sub_audio_hz = format_sub_audio_to_hz(ch_data.get('ts', ch_data.get('t', 0)))
-        if rx_f == 0:
-            ch.rx_freq_hz = ch.tx_freq_hz
-            ch.rx_sub_audio_hz = ch.tx_sub_audio_hz
-        else:
-            ch.rx_sub_audio_hz = format_sub_audio_to_hz(ch_data.get('dt', 0))
-        
-        scan_val = ch_data.get('s')
-        if scan_val is not None:
-            ch.scan = is_true(scan_val)
-        else:
-            ch.scan = False
-            
-        ch.tx_power = normalize_power(ch_data.get('p', 'M')) if 'p' in ch_data else 'M'
-        ch.bandwidth_hz = 25000
-        ch.talk_around = False
-        ch.pre_de_emph_bypass = False
-        ch.sign = False
-        ch.tx_dis = False
-        ch.bclo = False
-        ch.mute = False
-        rx_mod = ch_data.get('m', 'FM')
-        ch.rx_modulation = 'FM' if rx_mod == 'FM' else 'AM'
-        ch.tx_modulation = 'FM' if rx_mod == 'FM' else 'AM'
-        return ch
-
 def fmt_err(e):
     return str(e)
+
+# The UV-Pro holds 30 channels per group
+MAX_CHANNELS = 30
+
+# Headers and units match a CSV exported from the UV-Pro app (tests/data/ham_and_gmrs.csv) and
+# https://baofengtech.com/your-complete-channel-import-guide-for-gmrs-pro-uv-pro/
+# Frequencies are whole Hz. Tones are Hz x 100, and DCS codes are the code itself.
+BTECH_COLUMNS = [
+    'title', 'tx_freq', 'rx_freq', 'tx_sub_audio(CTCSS=freq/DCS=number)', 'rx_sub_audio(CTCSS=freq/DCS=number)',
+    'tx_power(H/M/L)', 'bandwidth(12500/25000)', 'scan(0=OFF/1=ON)', 'talk around(0=OFF/1=ON)',
+    'pre_de_emph_bypass(0=OFF/1=ON)', 'sign(0=OFF/1=ON)', 'tx_dis(0=OFF/1=ON)', 'bclo(0=OFF/1=ON)',
+    'mute(0=OFF/1=ON)', 'rx_modulation(0=FM/1=AM)', 'tx_modulation(0=FM/1=AM)',
+]
+
+FORMULA_PREFIXES = ('=', '+', '-', '@')
+
+def escape_name(name):
+    """Stops a spreadsheet from running a channel name as a formula, by adding an apostrophe."""
+    name = ' '.join(str(name).split())
+    return f"'{name}" if name.startswith(FORMULA_PREFIXES) else name
+
+def unescape_name(name):
+    return name[1:] if name.startswith("'") and name[1:].startswith(FORMULA_PREFIXES) else name
 
 class BtechGenerator(BaseGenerator):
     def generate(self, channels: List[Channel]) -> str:
         if not channels:
             return ""
 
-        channels = channels[:30]
-
-        header = "title,tx_freq,rx_freq,duplex,offset,tx_sub_audio,rx_sub_audio,tx_power,bandwidth,scan,talk_around,pre_de_emph_bypass,sign,tx_dis,bclo,mute,rx_modulation,tx_modulation,location,skip"
         output = io.StringIO()
-        output.write(header + "\n")
+        writer = csv.writer(output, lineterminator="\n")
+        writer.writerow(BTECH_COLUMNS)
 
-        for ch in channels:
-            row = [
-                ch.name,
-                format_number_to_str(format_freq_to_mhz(ch.tx_freq_hz)),
-                format_number_to_str(format_freq_to_mhz(ch.rx_freq_hz)),
-                ch.duplex,
-                format_number_to_str(format_freq_to_mhz(ch.offset_hz)),
-                format_number_to_str(ch.tx_sub_audio_hz),
-                format_number_to_str(ch.rx_sub_audio_hz),
+        for ch in channels[:MAX_CHANNELS]:
+            writer.writerow([
+                escape_name(ch.name),
+                round(ch.tx_freq_hz),
+                round(ch.rx_freq_hz),
+                format_sub_audio_for_app(ch.tx_sub_audio_hz),
+                format_sub_audio_for_app(ch.rx_sub_audio_hz),
                 format_power_to_btech(ch.tx_power),
-                format_number_to_str(ch.bandwidth_hz),
-                '1' if ch.scan else '0',
-                '1' if ch.talk_around else '0',
-                '1' if ch.pre_de_emph_bypass else '0',
-                '1' if ch.sign else '0',
-                '1' if ch.tx_dis else '0',
-                '1' if ch.bclo else '0',
-                '1' if ch.mute else '0',
-                'FM' if ch.rx_modulation == 'FM' else 'AM',
-                'FM' if ch.tx_modulation == 'FM' else 'AM',
-                ch.location,
-                '1' if ch.skip else '0'
-            ]
-            output.write(",".join(map(str, row)) + "\n")
+                12500 if ch.bandwidth_hz <= 12500 else 25000,
+                int(ch.scan),
+                int(ch.talk_around),
+                int(ch.pre_de_emph_bypass),
+                int(ch.sign),
+                int(ch.tx_dis),
+                int(ch.bclo),
+                int(ch.mute),
+                int(ch.rx_modulation == 'AM'),
+                int(ch.tx_modulation == 'AM'),
+            ])
 
         return output.getvalue().strip()
+
+    def check(self, channels: List[Channel]) -> List[str]:
+        warnings = []
+        if len(channels) > MAX_CHANNELS:
+            warnings.append(
+                f"The UV-Pro holds {MAX_CHANNELS} channels per group, so only the first {MAX_CHANNELS} "
+                f"of {len(channels)} channels were converted."
+            )
+        if any(ch.name.startswith(FORMULA_PREFIXES) for ch in channels[:MAX_CHANNELS]):
+            warnings.append(
+                "Names starting with =, +, - or @ got a leading apostrophe, so that spreadsheets don't run them as formulas."
+            )
+        return warnings

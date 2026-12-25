@@ -1,7 +1,9 @@
 import sqlite3
 import os
 
-DATABASE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'database', 'app.db')
+# DATA_DIR puts the database, converted files and secret key in one place, such as a Docker volume
+DATA_DIR = os.environ.get('DATA_DIR')
+DATABASE_PATH = os.path.join(DATA_DIR or os.path.dirname(os.path.abspath(__file__)), 'app.db')
 
 def get_db_connection():
     conn = sqlite3.connect(DATABASE_PATH)
@@ -19,9 +21,14 @@ def init_db():
                 input_filename TEXT,
                 output_filename TEXT,
                 status TEXT,
-                warning TEXT
+                warning TEXT,
+                session_id TEXT
             )
         ''')
+        # Databases from before history was per visitor. Their rows belong to nobody and stay hidden.
+        columns = [row['name'] for row in conn.execute('PRAGMA table_info(conversion_history)')]
+        if 'session_id' not in columns:
+            conn.execute('ALTER TABLE conversion_history ADD COLUMN session_id TEXT')
         conn.execute('''
             CREATE TABLE IF NOT EXISTS uploaded_files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

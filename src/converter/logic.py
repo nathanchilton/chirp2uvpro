@@ -1,4 +1,4 @@
-import json
+from typing import NamedTuple
 from .parsers import (
     ClipboardParser,
     ChirpParser,
@@ -7,37 +7,54 @@ from .parsers import (
     BtechGenerator,
     ClipboardGenerator
 )
+from .preview import channel_problems
+from .utils import read_csv_rows
+
+CONTENT_PREFIXES = [
+    'Copy this text and start BTECH UV', 'Copy this text and start BWE/BTECH JSON',
+    'BWE/BTECH JSON', 'BWE/BCR JSON', 'BWE/BTECH CSV', 'B1TECH UV', 'BTECH UV',
+]
 
 def detect_format(content: str) -> str:
-    if not content:
-        return 'auto'
-    
-    # Try Chirp (most specific)
-    try:
-        if ChirpParser().parse(content):
-            return 'chirp'
-    except:
-        pass
+    """Recognises a format by its header. Returns 'auto' if it matches none of them."""
+    content = (content or '').strip().lstrip('\ufeff')
+    for prefix in CONTENT_PREFIXES:
+        if content.startswith(prefix):
+            content = content[len(prefix):].lstrip()
+            break
 
-    # Try Btech
-    try:
-        if BtechParser().parse(content):
-            return 'btech'
-    except:
-        pass
+    if content.startswith(('{', '[')):
+        return 'clipboard'
 
-    # Try Clipboard (most general)
-    try:
-        if ClipboardParser().parse(content):
-            return 'clipboard'
-    except:
-        pass
-
+    rows = read_csv_rows(content)
+    columns = list(rows[0]) if rows else []
+    if 'tx_freq_hz' in columns or 'rx_freq_hz' in columns:
+        return 'clipboard'
+    if any(c.startswith('tx_freq') for c in columns) and any(c.startswith('rx_freq') for c in columns):
+        return 'btech'
+    if 'frequency' in columns:
+        return 'chirp'
     return 'auto'
 
 class ConversionError(Exception):
 
     pass
+
+def collect_warnings(channels: list, generator) -> str | None:
+    """Combines parser and generator warnings into one message, one warning per line."""
+    names_by_warning = {}
+    for number, ch in enumerate(channels, start=1):
+        for warning in channel_problems(ch):
+            names_by_warning.setdefault(warning, []).append(ch.name or f"channel {number}")
+
+    lines = []
+    for warning, names in names_by_warning.items():
+        shown = ", ".join(names[:5])
+        if len(names) > 5:
+            shown += f" and {len(names) - 5} more"
+        lines.append(f"{warning} ({shown}).")
+    lines += generator.check(channels)
+    return "\n".join(lines) or None
 
 def clipboard_to_internal_wrapper(text_content: str) -> tuple[list, str | None]:
     """Wrapper for ClipboardParser to maintain backward compatibility."""
@@ -56,14 +73,15 @@ def clipboard_to_btech(text_content: str) -> tuple[str, str | None]:
         channels = parser.parse(text_content)
         if not channels:
             return "", None
-        return generator.generate(channels), None
+        return generator.generate(channels), collect_warnings(channels, generator)
     except Exception as e:
         return "", str(e)
 
 def internal_to_btech_csv(channels: list) -> tuple[str, str | None]:
     """Wrapper for BtechGenerator to maintain backward compatibility."""
     try:
-        return BtechGenerator().generate(channels), None
+        generator = BtechGenerator()
+        return generator.generate(channels), collect_warnings(channels, generator)
     except Exception as e:
         return "", str(e)
 
@@ -98,14 +116,24 @@ def internal_to_clipboard(channels: list) -> tuple[str, str | None]:
 
     try:
         generator = ClipboardGenerator()
-        return generator.generate(channels), None
+        return generator.generate(channels), collect_warnings(channels, generator)
     except Exception as e:
         return "", str(e)
 
+class Conversion(NamedTuple):
+    output: str
+    warning: str | None
+    channels: list
+
 def convert_format(content: str, input_format: str, output_format: str) -> tuple[str, str | None]:
     """Unified conversion function that handles any supported format combination."""
+    result = convert(content, input_format, output_format)
+    return result.output, result.warning
+
+def convert(content: str, input_format: str, output_format: str) -> Conversion:
+    """Like convert_format, but also returns the channels, to preview them."""
     if not content:
-        return "", None
+        return Conversion("", None, [])
 
     if input_format == 'auto':
         input_format = detect_format(content)
@@ -113,7 +141,7 @@ def convert_format(content: str, input_format: str, output_format: str) -> tuple
     if input_format == 'auto':
         # If we still have 'auto', it means detection failed. 
         # We can't proceed without knowing the format.
-        return "", None
+        raise ConversionError("Couldn't recognise the input format. Check the file, or choose its format from the list.")
 
     try:
         # 1. Parse to internal channels
@@ -128,19 +156,19 @@ def convert_format(content: str, input_format: str, output_format: str) -> tuple
             raise ConversionError(f"Unsupported input format: {input_format}")
 
         if not channels:
-            return "", None
+            return Conversion("", None, [])
         
         # 2. Generate from channels
         if output_format == 'chirp':
-            output_csv = ChirpGenerator().generate(channels)
+            generator = ChirpGenerator()
         elif output_format == 'btech':
-            output_csv = BtechGenerator().generate(channels)
+            generator = BtechGenerator()
         elif output_format == 'clipboard':
-            output_csv = ClipboardGenerator().generate(channels)
+            generator = ClipboardGenerator()
         else:
             raise ConversionError(f"Unsupported output format: {output_format}")
 
-        return output_csv, None
+        return Conversion(generator.generate(channels), collect_warnings(channels, generator), channels)
 
     except Exception as e:
         raise ConversionError(str(e))

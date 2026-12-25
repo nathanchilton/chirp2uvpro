@@ -4,15 +4,16 @@ A web application and CLI tool built with Python, HTMX, and a modern CSS framewo
 
 ## 🚀 Overview
 
-This application provides a bi-directional conversion tool for GMRs/radio logs, allowing users to seamlessly convert between the CHint format (from sources like chirpmyradio.com) and the format used by the BTECH UV-Pro.
+This application provides a bi-directional conversion tool for radio channel lists, allowing users to convert between the CHIRP format (from [chirpmyradio.com](https://chirpmyradio.com)) and the format used by the BTECH UV-Pro.
 
 ## ✨ Features
 
 *   **Flexible Conversion:** Convert between CHIRP, BTECH UV-Pro, and Clipboard formats.
 *   **Auto-detection:** Automatically detect the input format when "Auto-detect" is selected.
-*   **Bi-directional:** Support for both CHIRP $\leftrightarrow$ BTECH and CHIRP $\leftrightarrow$ Clipboard conversions.
+*   **Bi-directional:** Convert from any of the three formats to any other.
 *   **File Handling:** Ability to upload/download CSV files.
-*   **Data Persistence:** Stores conversion history, input/output files, and conversion records in a SQLite database.
+*   **Preview:** Shows the converted channels, and flags the ones that need checking.
+*   **Private History:** Conversion history and downloads are only available to the browser that made them. Uploaded files are not stored. Converted files and history are deleted after 7 days.
 *   **Channel Limiting:** Automatically handles the BTECH UV-Pro limit of 30 channels by truncating files with more than 30 entries and issuing a warning to the user.
 *   **Interactive Input:** Features a text area for copying/pasting CSV content.
 *   **User Interface:** Built with HTMX for dynamic interactivity and styled with a modern CSS framework.
@@ -71,19 +72,39 @@ You can run the application using Docker and Docker Compose. This setup includes
 
 **Note:** If you have recently added your user to the `docker` group, you will need to log out and back in (or start a new session) for the changes to take effect. You can use `sudo` as a temporary workaround.
 
-Once started, the application is accessible at `http://localhost:5000` on your local network, and via the public URL configured in your Cloudflare Dashboard (pointing to `http://localhost:5000`).
+Once started, the application is accessible at `http://localhost:5000` on the same computer, and via the public URL configured in your Cloudflare Dashboard (pointing to `http://localhost:5000`).
 
 **Note:** The Cloudflare Tunnel service is configured with `network_mode: "host"` to allow it to reach the Flask application running on the host's port 5000.
+
+To allow other computers on your network to connect directly, change the port mapping in `docker-compose.yml` from `"127.0.0.1:5000:5000"` to `"5000:5000"`. The application has no login, so anyone who can reach it can use it.
+
+The database, converted files and secret key are kept in the `converter-data` volume, so they survive rebuilding the container.
+
+## 🔧 Configuration
+
+These environment variables are optional. For Docker, add them under `environment:` for the `chirp-converter` service in `docker-compose.yml`.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | Address to listen on. Use `0.0.0.0` to allow connections from other computers. |
+| `DATA_DIR` | not set (`/data` in Docker) | Folder for the database, converted files (in `uploads/`) and secret key. If not set, they are kept in `src/database/` and `src/app/uploads/`. |
+| `RETENTION_DAYS` | `7` | Converted files and history older than this are deleted at the next conversion. |
+| `SECRET_KEY` | random | Signs the cookie that ties history to a browser. If not set, a key is created and kept next to the database. Changing it hides existing history. |
+
+Uploads and pasted text are limited to 2 MB.
 
 ## 📚 Usage
 
 1.  **Upload/Paste:** Upload a CSV file or paste content into the "Text Input" tab.
 2.  **Configure Formats:** Select the input format (or Auto-detect) and the desired output format.
 3.  **Convert:** Initiate the conversion process.
-4.  **View Results:** Download the converted file or copy the result from the text area.
-5.  **History:** Review the SQLite database for a record of past conversions.
+4.  **Check the Preview:** Read any warnings, and check the flagged channels.
+5.  **View Results:** Download the converted file or copy the result from the text area.
+6.  **History:** Review your past conversions on the page.
 
-For details on the required CSV formats, please refer to the official guide: [https://baofengtech.com/your-complete-channel-import-guide-for-gmrs-pro-uv-pro/](https://baofengtech.com/your-complete-channel-import-guide-for-gmrs-pro-uv-pro/)
+**Before transmitting, check the frequencies and tones on the radio.** Files made by versions before the fix for [issue #5](https://github.com/nathanchilton/chirp2uvpro/issues/5) have transmit and receive swapped on repeater channels: convert the original files again.
+
+The formats are described in [docs/chirp_format.md](docs/chirp_format.md), [docs/btech_format.md](docs/btech_format.md) and [docs/clipboard_format.md](docs/clipboard_format.md). For the UV-Pro, see also the official guide: [https://baofengtech.com/your-complete-channel-import-guide-for-gmrs-pro-uv-pro/](https://baofengtech.com/your-complete-channel-import-guide-for-gmrs-pro-uv-pro/)
 
 ## 💻 Command Line Interface (CLI)
 
@@ -135,6 +156,12 @@ cat input.csv | python src/cli/main.py convert --from chirp --to btech
 
 ## 🧪 Running Tests
 
+Install the test dependencies first:
+```bash
+pip install -r requirements-dev.txt
+playwright install chromium
+```
+
 ### Unit Tests
 Run the unit tests using pytest:
 ```bash
@@ -156,7 +183,7 @@ pytest tests/e2e
 *   `src/database/`: Database connection and management.
 *   `src/converter/`: Core conversion logic.
 *   `tests/`: Test suites (Unit and E2E).
-*   `uploads/`: Directory for uploaded and processed files.
+*   `docs/`: Descriptions of the file formats.
 
 ## 🛡️ License
 

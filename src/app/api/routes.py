@@ -1,138 +1,146 @@
+import contextlib
 import os
-import sqlite3
+import re
+import time
 import uuid
-import html
-from flask import Blueprint, request, jsonify, render_template
-from converter.logic import convert_format, ConversionError
-from database import get_db_connection
+from flask import Blueprint, current_app, request, jsonify, render_template
+from werkzeug.exceptions import HTTPException
+from converter.logic import convert, ConversionError
+from converter.preview import preview_rows
+from app.visitor import visitor_id
+from database import DATA_DIR, get_db_connection
 
 api_bp = Blueprint('api', __name__)
-# Use absolute path or relative to app root for consistency
-UPLOAD_FOLDER = os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'uploads'))
+
+OUTPUT_FORMATS = ('chirp', 'btech', 'clipboard')
+INPUT_FORMATS = ('auto',) + OUTPUT_FORMATS
+
+# Holds converted files. What visitors upload is never written to disk.
+UPLOAD_FOLDER = os.path.join(DATA_DIR or os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'uploads')
+RETENTION_DAYS = float(os.environ.get('RETENTION_DAYS', 7))
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+# "converted_<uuid>.csv", and "<uuid>_<name>" for the uploads that older versions kept
+STORED_NAME = re.compile(r'(converted_)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}[._]')
+
+def delete_expired():
+    """Deletes converted files and history older than RETENTION_DAYS."""
+    cutoff = time.time() - RETENTION_DAYS * 86400
+    for name in os.listdir(UPLOAD_FOLDER):
+        path = os.path.join(UPLOAD_FOLDER, name)
+        # Another request may delete the same file first
+        with contextlib.suppress(FileNotFoundError):
+            if STORED_NAME.match(name) and os.path.getmtime(path) < cutoff:
+                os.remove(path)
+    conn = get_db_connection()
+    with conn:
+        conn.execute("DELETE FROM conversion_history WHERE timestamp < datetime(?, 'unixepoch')", (cutoff,))
+    conn.close()
+
+def decode_upload(data):
+    """CHIRP and the UV-Pro app write UTF-8. Spreadsheets may save as Windows-1252 instead."""
+    try:
+        return data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return data.decode('cp1252', errors='replace')
+
+def record_conversion(input_filename, output_filename, warning):
+    delete_expired()
+    conn = get_db_connection()
+    with conn:
+        conn.execute(
+            'INSERT INTO conversion_history (input_filename, output_filename, status, warning, session_id) VALUES (?, ?, ?, ?, ?)',
+            (input_filename, output_filename, 'success', warning, visitor_id())
+        )
+    conn.close()
 
 @api_bp.route('/health', methods=['GET'])
 def health_check():
     return 'OK', 200
 
+def alert(message, status, level='danger'):
+    return render_template('partials/alert.html', message=message, level=level), status
+
+def convert_request(content, form):
+    """Converts using the formats named in a request. Returns (output, warning, preview rows)."""
+    input_format = form.get('input_format', 'auto')
+    output_format = form.get('output_format', 'btech')
+    if input_format not in INPUT_FORMATS:
+        raise ConversionError('Unsupported input format')
+    if output_format not in OUTPUT_FORMATS:
+        raise ConversionError('Unsupported output format')
+    result = convert(content, input_format, output_format)
+    return result.output, result.warning, preview_rows(result.channels, output_format)
+
 @api_bp.route('/convert/upload', methods=['POST'])
 def upload_file():
     if 'file' not in request.files:
-        return '<div class="alert alert-danger mb-0">No file part</div>', 400
+        return alert('No file part', 400)
     file = request.files['file']
     if file.filename == '':
-        return '<div class="api-alert alert-danger mb-0">No selected file</div>', 400
+        return alert('No selected file', 400)
     
     try:
-        input_format_raw = request.form.get('input_format', 'auto')
-        output_format_raw = request.form.get('output_format', 'btech')
-        
-        # In case of defaults, we want to know what was actually used
-        input_format = input_format_raw
-        output_format = output_format_raw
-        
-        filename = str(uuid.uuid4()) + "_" + file.filename
-        file_path = os.path.join(UPLOAD_FOLDER, filename)
-        file.save(file_path)
-        
-        # Read content for conversion
-        with open(file_path, 'r') as f:
-            csv_content = f.read()
-        
-        output_csv, warning = convert_format(csv_content, input_format, output_format)
+        output_csv, warning, rows = convert_request(decode_upload(file.read()), request.form)
         
         if not output_csv:
-            return '<div class="alert alert-info mb-0">Conversion produced no content</div>', 200
+            return alert('Conversion produced no content', 200, 'info')
         
         # Create output filename
         output_filename = f"converted_{uuid.uuid4()}.csv"
         output_path = os.path.join(UPLOAD_FOLDER, output_filename)
         
-        with open(output_path, 'w') as f:
+        with open(output_path, 'w', encoding='utf-8') as f:
             f.write(output_csv)
             
-        conn = get_db_connection()
-        with conn:
-            conn.execute(
-                'INSERT INTO conversion_history (input_filename, output_filename, status, warning) VALUES (?, ?, ?, ?)',
-                (filename, output_filename, 'success', warning)
-            )
+        record_conversion(file.filename, output_filename, warning)
         
-        download_url = f"/downloads/{output_filename}"
-        warning_html = f'<div class="alert alert-warning mt-2 mb-0">{warning}</div>' if warning else ""
-        
-        return f'''
-        <div class="mb-3">
-            <label class="form-label">Result:</label>
-            <textarea class="form-control" rows="15" readonly role="textbox">{html.escape(output_csv)}</textarea>
-        </div>
-        <div class="alert alert-success mb-0">
-            File uploaded and converted successfully!
-            <div class="mt-2">
-                <a href="{download_url}" class="btn btn-sm btn-success" download="{output_filename}">Download Converted File</a>
-            </div>
-        </div>
-        {warning_html}
-        ''', 200
+        return render_template(
+            'partials/result.html',
+            message='File uploaded and converted successfully!',
+            output=output_csv,
+            output_filename=output_filename,
+            warning=warning,
+            rows=rows,
+        )
         
     except ConversionError as e:
-        return f'<div class="alert alert-danger mb-0">Conversion Error: {str(e)}</div>', 400
-    except Exception as e:
-        import traceback
-        print(f"Error in upload_file: {str(e)}")
-        traceback.print_exc()
-        return f'<div class="api-alert alert-danger mb-0">Error: {str(e)}</div>', 500
+        return alert(f'Conversion Error: {e}', 400)
+    except Exception:
+        current_app.logger.exception('Upload conversion failed')
+        return alert('Something went wrong while converting the file.', 500)
 
 @api_bp.route('/convert/paste', methods=['POST'])
 def paste_conversion():
     try:
-        if request.is_json:
-            data = request.get_json()
-            content = data.get('content', '')
-            input_format = data.get('input_format', 'auto')
-            output_format = data.get('output_format', 'btech')
-        else:
-            content = request.form.get('content', '')
-            input_format = request.form.get('input_format', 'auto')
-            output_format = request.form.get('output_format', 'btech')
+        data = request.get_json() if request.is_json else request.form
+        content = data.get('content', '')
 
         if not content:
-            return 'No content provided', 400
+            return alert('No content provided', 400)
         
-        output_csv, warning = convert_format(content, input_format, output_format)
-        
-        conn = get_db_connection()
-        with conn:
-            conn.execute(
-                'INSERT INTO conversion_history (input_filename, output_filename, status, warning) VALUES (?, ?, ?, ?)',
-                ('pasted_content', 'pasted_content', 'success', warning)
-            )
-        conn.close()
+        output_csv, warning, rows = convert_request(content, data)
         
         if not output_csv:
-            return 'Conversion produced no content', 200
+            return alert('Conversion produced no content', 200, 'info')
+
+        record_conversion('pasted_content', 'pasted_content', warning)
         
-        # Create output filename for the session (since we don't save it to a file in paste mode, 
-        # but we want to show it in the textarea)
-        # We'll just show it in the textarea as in upload_file.
-        
-        warning_html = f'<div class="alert alert-warning mt-2 mb-0">{warning}</div>' if warning else ""
-        
-        return f'''
-        <div class="mb-3">
-            <label class="form-label">Result:</label>
-            <textarea class="form-control" rows="15" readonly role="textbox">{html.escape(output_csv)}</textarea>
-        </div>
-        <div class="alert alert-success mb-0">
-            Content pasted and converted successfully!
-            {warning_html}
-        </div>
-        ''', 200
+        return render_template(
+            'partials/result.html',
+            message='Content pasted and converted successfully!',
+            output=output_csv,
+            warning=warning,
+            rows=rows,
+        )
 
     except ConversionError as e:
-        return f"Unsupported input format: {str(e)}", 400
-    except Exception as e:
-        return str(e), 500
+        return alert(f'Conversion Error: {e}', 400)
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception('Paste conversion failed')
+        return alert('Something went wrong while converting the content.', 500)
 
 
 @api_bp.route('/location', methods=['POST'])
@@ -154,7 +162,7 @@ def set_location():
 def history_fragment():
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute('SELECT input_filename, output_filename, status, warning, datetime(timestamp, \'localtime\') as timestamp FROM conversion_history ORDER BY timestamp DESC')
+    cur.execute('SELECT input_filename, output_filename, status, warning, datetime(timestamp, \'localtime\') as timestamp FROM conversion_history WHERE session_id = ? ORDER BY timestamp DESC, id DESC', (visitor_id(),))
     rows = cur.fetchall()
     conn.close()
     
