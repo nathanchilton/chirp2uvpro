@@ -9,7 +9,10 @@ from .utils import (
     format_power_to_btech,
     format_power_to_chirp,
     normalize_power,
-    is_true
+    is_true,
+    read_csv_rows,
+    tx_freq_from_duplex,
+    duplex_from_freqs
 )
 
 class ChirpParser(BaseParser):
@@ -24,89 +27,61 @@ class ChirpParser(BaseParser):
                 content = content[len(prefix):].lstrip()
                 break
         
-        try:
-            df = pd.read_csv(io.StringIO(content))
-            if df.empty:
+        channels = []
+        for row in read_csv_rows(content):
+            # Without a Frequency column this isn't a CHIRP file
+            if 'frequency' not in row:
                 return []
-            
-            channels = []
-            for _, row in df.iterrows():
-                ch = Channel()
-                ch.name = str(next((row[k] for k in ['Name', 'title', 'name'] if k in row and pd.notna(row[k])), ''))
-                ch.location = str(next((row[k] for k in ['Location', 'location', 'loc'] if k in row and pd.notna(row[k])), ''))
-                
-                tx_f_val = next((row[k] for k in ['Frequency', 'tx_freq', 'tx'] if k in row and pd.notna(row[k])), 0)
-                ch.tx_freq_hz = float(format_freq_to_hz(tx_f_val))
-                
-                rx_f_val = next((row[k] for k in ['rx_freq', 'rx_frequency', 'rx'] if k in row and pd.notna(row[k])), None)
-                duplex = 'none'
-                offset_hz = 0.0
-                
-                # Always try to get duplex and offset if they exist
-                duplex_val = row.get('Duplex', None)
-                if pd.notna(duplex_val):
-                    duplex = str(duplex_val).strip()
-                
-                offset_val = row.get('Offset', 0)
-                if pd.notna(offset_val):
-                    offset_hz = float(format_freq_to_hz(offset_val))
-                
-                if rx_f_val is not None:
-                    ch.rx_freq_hz = float(format_freq_to_hz(rx_f_val))
-                else:
-                    if duplex == '-':
-                        ch.rx_freq_hz = ch.tx_freq_hz - offset_hz
-                    elif duplex == '+':
-                        ch.rx_freq_hz = ch.tx_freq_hz + offset_hz
-                    else:
-                        ch.rx_freq_hz = ch.tx_freq_hz
-                
-                ch.offset_hz = offset_hz
-                ch.duplex = duplex
-                
-                try:
-                    bw_val = next((row[k] for k in ['TStep', 'bandwidth', 'bandwidth_hz', 'bandwidth(12500/25000)'] if k in row and pd.notna(row[k])), 25000.0)
-                    if bw_val < 3000: # Assumes kHz
-                        ch.bandwidth_hz = int(float(bw_val) * 1000)
-                    else: # Assumes Hz
-                        ch.bandwidth_hz = int(float(bw_val))
-                except:
-                    ch.bandwidth_hz = 25000
-                
-                # Parse TX sub-audio frequency independently
-                r_tone = next((row[k] for k in ['rToneFreq', 'ctonef', 'ctost', 'tx_sub_audio', 'rx_sub_audio', 'tx_sub_audio(CTCSS=freq/DCS=number)', 'rx_sub_audio(CTCSS=forDCS=number)'] if k in row and pd.notna(row[k])), 0)
-                ch.tx_sub_audio_hz = float(format_sub_audio_to_hz(r_tone)) if r_tone else 0.0
 
-                # Parse RX sub-audio frequency independently
-                rx_sub_val = next((row[k] for k in ['cToneF', 'cToneFreq', 'rx_sub_audio', 'ctcss', 'tx_sub_audio', 'rx_sub_audio(CTCSS=freq/DCS=number)', 'tx_sub_audio(CTCSS=freq/DCS=number)'] if k in row and pd.notna(row[k])), 0)
-                ch.rx_sub_audio_hz = float(format_sub_audio_to_hz(rx_sub_val)) if rx_sub_val else 0.0
+            ch = Channel()
+            ch.name = row.get('name', '')
+            ch.location = row.get('location', '')
+            self._parse_frequencies(ch, row)
 
-                
-                tx_p_val = next((row[k] for k in ['Power', 'tx_perm', 'p'] if k in row and pd.notna(row[k])), 'M')
-                ch.tx_power = tx_p_val
+            try:
+                bw_val = float(row.get('tstep') or 25)
+                ch.bandwidth_hz = int(bw_val * 1000) if bw_val < 3000 else int(bw_val)
+            except ValueError:
+                ch.bandwidth_hz = 25000
 
-                ch.skip = is_true(next((row[k] for k in ['Skip', 'skip'] if k in row and pd.notna(row[k])), False))
+            ch.tx_sub_audio_hz = float(format_sub_audio_to_hz(row.get('rtonefreq', 0)))
+            ch.rx_sub_audio_hz = float(format_sub_audio_to_hz(row.get('ctonefreq', row.get('ctonef', 0))))
 
-                # Handle flags
-                for flag in ['scan', 'talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
-                    col_name = None
-                    for variant in [flag, flag.replace('_', '').capitalize(), flag.replace('_', ' ').title().replace(' ', ''), 'PreDeEmphBypass']:
-                        if variant in df.columns:
-                            col_name = variant
-                            break
-                    if col_name and col_name in row and pd.notna(row[col_name]):
-                        setattr(ch, flag, is_true(row[col_name]))
-                    else:
-                        setattr(ch, flag, False)
+            ch.tx_power = row.get('power') or 'M'
+            ch.skip = is_true(row.get('skip', ''))
 
-                ch.rx_modulation = 'FM' if next((row[k] for k in ['Mode', 'rx_modulation', 'rx_mode'] if k in row and pd.notna(row[k])), 'FM') == 'F' or next((row[k] for k in ['Mode', 'rx_modulation', 'rx_mode'] if k in row and pd.notna(row[k])), 'FM') == 'FM' else 'AM'
-                
-                channels.append(ch)
-            
-            return channels
-        except Exception as e:
-            print(f"Error parsing Chirp CSV: {e}")
-            return []
+            # Flags aren't part of CHIRP's format. ChirpGenerator adds them (as "TalkAround").
+            for flag in ['scan', 'talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
+                value = row.get(flag.replace('_', ''), row.get(flag, ''))
+                if is_true(value):
+                    setattr(ch, flag, True)
+
+            ch.rx_modulation = 'FM' if row.get('mode') in ('FM', 'F', '', None) else 'AM'
+
+            channels.append(ch)
+
+        return channels
+
+    def _parse_frequencies(self, ch, row):
+        """Frequency is the receive frequency; Duplex and Offset say where to transmit."""
+        ch.rx_freq_hz = float(format_freq_to_hz(row.get('frequency')))
+        duplex = row.get('duplex', '').lower()
+        offset_hz = float(format_freq_to_hz(row.get('offset')))
+
+        if duplex in ('', '0', 'none'):
+            duplex = ''
+        elif duplex == 'off':
+            ch.tx_dis = True
+        elif duplex in ('+', '-'):
+            if offset_hz == 0:
+                ch.warnings.append(f"Duplex is '{duplex}' but there is no Offset, so the channel is simplex")
+        elif duplex != 'split' or offset_hz == 0:
+            ch.warnings.append(f"Can't tell where to transmit (Duplex '{duplex}'), so transmit is disabled")
+            ch.tx_dis = True
+            duplex = ''
+
+        ch.tx_freq_hz = tx_freq_from_duplex(ch.rx_freq_hz, duplex, offset_hz)
+        ch.duplex, ch.offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
 
 class ChirpGenerator(BaseGenerator):
     def generate(self, channels: List[Channel]) -> str:
@@ -120,20 +95,14 @@ class ChirpGenerator(BaseGenerator):
             ch_row['Name'] = ch_rel_name
             ch_row['Location'] = ch.location
             
-            tx_f_hz = ch.tx_freq_hz
-            rx_f_hz = ch.rx_freq_hz
-            ch_row['Frequency'] = tx_f_hz / 1_000_000
-            
-            if tx_f_hz < rx_f_hz:
-                ch_row['Duplex'] = '+'
-                ch_row['Offset'] = (rx_f_hz - tx_f_hz) / 1_000_000
-            elif tx_f_hz > rx_f_hz:
-                ch_row['Duplex'] = '-'
-                ch_row['Offset'] = (tx_f_hz - rx_f_hz) / 1_000_000
-            else:
-                ch_row['Duplex'] = 'none'
-                ch_row['Offset'] = 0.0
-                
+            # Frequency is the receive frequency; Duplex and Offset say where to transmit
+            ch_row['Frequency'] = f'{ch.rx_freq_hz / 1_000_000:.6f}'
+            duplex, offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
+            if ch.tx_dis:
+                duplex, offset_hz = 'off', 0.0
+            ch_row['Duplex'] = '' if duplex == 'none' else duplex
+            ch_row['Offset'] = f'{offset_hz / 1_000_000:.6f}'
+
             tx_sub = ch.tx_sub_audio_hz
             if tx_sub > 0:
                 ch_row['Tone'] = 'Tone'
@@ -187,17 +156,6 @@ class ChirpGenerator(BaseGenerator):
         output_df = output_df[chirp_cols]
         if 'Location' not in output_df.columns:
             output_df.insert(0, 'Location', range(len(output_df)))
-            
-        def format_freq_for_chirp(f_val):
-            try:
-                f = float(f_val)
-                if f >= 1_000_000:
-                    return f / 1_000_000
-                return f
-            except:
-                return 0.0
-                
-        output_df['Frequency'] = output_df['Frequency'].apply(format_freq_for_chirp)
-        
+
         return output_df.to_csv(index=False)
 

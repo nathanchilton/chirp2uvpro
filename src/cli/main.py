@@ -4,6 +4,7 @@ import logging
 from src.converter.chirp import ChirpParser, ChirpGenerator
 from src.converter.btech import BtechParser, BtechGenerator
 from src.converter.clipboard import ClipboardParser, ClipboardGenerator
+from src.converter.logic import collect_warnings
 
 # Configure logging to stderr
 logging.basicConfig(
@@ -97,6 +98,9 @@ def main():
                 sys.exit(1)
 
             output_content = generator.generate(channels)
+
+            for warning in (collect_warnings(channels, generator) or '').splitlines():
+                logger.warning(warning)
 
             # 4. Write output
             args.output.write(output_content)

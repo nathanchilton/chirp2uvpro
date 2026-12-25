@@ -25,3 +25,9 @@ class BaseGenerator(ABC):
         Generates the output string from the list of Channel objects.
         """
         pass
+
+    def check(self, channels: List[Channel]) -> List[str]:
+        """
+        Returns warnings about anything this format can't carry over.
+        """
+        return []

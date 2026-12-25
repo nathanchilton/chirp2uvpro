@@ -1,4 +1,18 @@
+import csv
+import io
 import pandas as pd
+
+def read_csv_rows(content):
+    """Reads CSV text into dicts of stripped strings, keyed by lower-case header.
+
+    Everything stays text, so a channel named "007" or "NA" keeps its name.
+    CHIRP allows comment lines starting with "#" and may write a BOM.
+    """
+    lines = [line for line in content.lstrip('\ufeff').splitlines(keepends=True)
+             if line.strip() and not line.startswith('#')]
+    reader = csv.reader(io.StringIO(''.join(lines), newline=''))
+    header = [name.strip().lower() for name in next(reader, [])]
+    return [dict(zip(header, (value.strip() for value in row))) for row in reader]
 
 def is_true(val):
     """Checks if a value represents True."""
@@ -32,6 +46,33 @@ def format_freq_to_hz(freq_val):
             return round(f, 3)
     except (ValueError, TypeError):
         return 0
+
+# CHIRP writes a transmit/receive pair further apart than this as "split"
+# (chirp_common.split_to_offset does the same).
+MAX_OFFSET_HZ = 70_000_000
+
+def tx_freq_from_duplex(rx_hz, duplex, offset_hz):
+    """Works out the transmit frequency from CHIRP's Frequency, Duplex and Offset.
+
+    CHIRP's Frequency is the receive frequency. Offset is the distance to the
+    transmit frequency, except for "split", where it is the transmit frequency.
+    """
+    if duplex == '+':
+        return rx_hz + offset_hz
+    if duplex == '-':
+        return rx_hz - offset_hz
+    if duplex == 'split':
+        return offset_hz
+    return rx_hz
+
+def duplex_from_freqs(tx_hz, rx_hz):
+    """Returns the CHIRP (duplex, offset in Hz) that describes a TX/RX pair."""
+    shift = tx_hz - rx_hz
+    if shift == 0:
+        return 'none', 0.0
+    if abs(shift) > MAX_OFFSET_HZ:
+        return 'split', tx_hz
+    return ('+' if shift > 0 else '-'), abs(shift)
 
 def format_sub_audio_to_hz(sub_audio_val):
     """Converts sub-audio frequency to Hz. Assumes kHz if < 3.0, else Hz."""

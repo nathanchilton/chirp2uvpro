@@ -2,6 +2,7 @@ import pandas as pd
 import io
 from typing import List, Dict, Any
 from .base import BaseParser, BaseGenerator
+from .chirp import ChirpParser
 from .models import Channel
 from .utils import (
     format_freq_to_hz,
@@ -11,6 +12,7 @@ from .utils import (
     normalize_power,
     format_number_to_str,
     is_true,
+    duplex_from_freqs,
 )
 
 class BtechParser(BaseParser):
@@ -65,6 +67,10 @@ class BtechParser(BaseParser):
                 return []
 
             cols = df.columns.tolist()
+            if not any('tx_freq' in col.lower() for col in cols):
+                # One Frequency column plus Duplex/Offset is CHIRP's layout, whatever the file is called
+                return ChirpParser().parse(content)
+
             def find_col(keywords):
                 for kw in keywords:
                     for col in cols:
@@ -92,7 +98,6 @@ class BtechParser(BaseParser):
                 'mute': find_col(['mute']),
                 'rx_mod': find_col(['rx_modulation', 'rx_mode', 'Mode']),
                 'tx_mod': find_col(['tx_modulation', 'tx_mode', 'Mode']),
-                'offset': find_col(['offset', 'Offset']),
                 'duplex': find_col(['duplex', 'Duplex']),
             }
 
@@ -107,36 +112,20 @@ class BtechParser(BaseParser):
                     tx_f = format_freq_to_hz(row[col_map['tx_freq']]) if col_map['tx_freq'] and not pd.isna(row[col_map['tx_freq']]) else 0
                     rx_f = format_freq_to_hz(row[col_map['rx_freq']]) if col_map['rx_freq'] and not pd.isna(row[col_map['rx_freq']]) else 0
                     
-                    if col_map['offset'] and not pd.isna(row[col_map['offset']]):
-                        offset_val = row[col_map['offset']]
-                        offset_f = format_freq_to_hz(offset_val)
-                        ch.offset_hz = float(offset_f)
-                        if col_map['duplex'] and not pd.isna(row[col_map['duplex']]):
-                            duplex = str(row[col_map['duplex']]).strip()
-                            ch.duplex = duplex
-                            if duplex == '-':
-                                rx_f = tx_f - offset_f
-                            elif duplex == '+':
-                                rx_f = tx_f + offset_f
-                        else:
-                            # If duplex is NaN, infer it from rx_f and tx_f
-                            if rx_f > tx_f:
-                                ch.duplex = '+'
-                                rx_f = tx_f + offset_f
-                            elif rx_f < tx_f:
-                                ch.duplex = '-'
-                                rx_f = tx_f - offset_f
-                            else:
-                                ch.duplex = 'none'
-                                rx_f = tx_f
-                    else:
-                        ch.offset_hz = 0.0
-                        ch.duplex = 'none'
-
                     if rx_f == 0:
                         rx_f = tx_f
                     ch.tx_freq_hz = float(tx_f)
                     ch.rx_freq_hz = float(rx_f)
+
+                    # Both frequencies are in the file, so duplex and offset only describe them
+                    ch.duplex, ch.offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
+                    file_duplex = str(row[col_map['duplex']]).strip() if col_map['duplex'] else ''
+                    if file_duplex in ('+', '-') and ch.duplex in ('+', '-') and file_duplex != ch.duplex:
+                        ch.warnings.append(
+                            "Duplex contradicts the TX and RX frequencies. Older versions of this converter "
+                            "swapped TX and RX: if it made this file, convert the original again"
+                        )
+
                     ch.tx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['tx_sub_audio']]) if col_map['tx_sub_audio'] and not pd.isna(row[col_map['tx_sub_audio']]) else 0.0
                     ch.rx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['rx_sub_audio']]) if col_map['rx_sub_audio'] and not pd.isna(row[col_map['rx_sub_audio']]) else 0.0
                     if col_map['rx_freq'] and (pd.isna(row[col_map['rx_freq']]) or row[col_map['rx_freq']] == 0):

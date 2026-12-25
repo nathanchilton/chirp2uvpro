@@ -39,6 +39,22 @@ class ConversionError(Exception):
 
     pass
 
+def collect_warnings(channels: list, generator) -> str | None:
+    """Combines parser and generator warnings into one message, one warning per line."""
+    names_by_warning = {}
+    for number, ch in enumerate(channels, start=1):
+        for warning in ch.warnings:
+            names_by_warning.setdefault(warning, []).append(ch.name or f"channel {number}")
+
+    lines = []
+    for warning, names in names_by_warning.items():
+        shown = ", ".join(names[:5])
+        if len(names) > 5:
+            shown += f" and {len(names) - 5} more"
+        lines.append(f"{warning} ({shown}).")
+    lines += generator.check(channels)
+    return "\n".join(lines) or None
+
 def clipboard_to_internal_wrapper(text_content: str) -> tuple[list, str | None]:
     """Wrapper for ClipboardParser to maintain backward compatibility."""
     try:
@@ -56,14 +72,15 @@ def clipboard_to_btech(text_content: str) -> tuple[str, str | None]:
         channels = parser.parse(text_content)
         if not channels:
             return "", None
-        return generator.generate(channels), None
+        return generator.generate(channels), collect_warnings(channels, generator)
     except Exception as e:
         return "", str(e)
 
 def internal_to_btech_csv(channels: list) -> tuple[str, str | None]:
     """Wrapper for BtechGenerator to maintain backward compatibility."""
     try:
-        return BtechGenerator().generate(channels), None
+        generator = BtechGenerator()
+        return generator.generate(channels), collect_warnings(channels, generator)
     except Exception as e:
         return "", str(e)
 
@@ -98,7 +115,7 @@ def internal_to_clipboard(channels: list) -> tuple[str, str | None]:
 
     try:
         generator = ClipboardGenerator()
-        return generator.generate(channels), None
+        return generator.generate(channels), collect_warnings(channels, generator)
     except Exception as e:
         return "", str(e)
 
@@ -132,15 +149,15 @@ def convert_format(content: str, input_format: str, output_format: str) -> tuple
         
         # 2. Generate from channels
         if output_format == 'chirp':
-            output_csv = ChirpGenerator().generate(channels)
+            generator = ChirpGenerator()
         elif output_format == 'btech':
-            output_csv = BtechGenerator().generate(channels)
+            generator = BtechGenerator()
         elif output_format == 'clipboard':
-            output_csv = ClipboardGenerator().generate(channels)
+            generator = ClipboardGenerator()
         else:
             raise ConversionError(f"Unsupported output format: {output_format}")
 
-        return output_csv, None
+        return generator.generate(channels), collect_warnings(channels, generator)
 
     except Exception as e:
         raise ConversionError(str(e))
