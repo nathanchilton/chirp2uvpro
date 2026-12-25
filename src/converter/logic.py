@@ -1,4 +1,3 @@
-import json
 from .parsers import (
     ClipboardParser,
     ChirpParser,
@@ -7,32 +6,32 @@ from .parsers import (
     BtechGenerator,
     ClipboardGenerator
 )
+from .utils import read_csv_rows
+
+CONTENT_PREFIXES = [
+    'Copy this text and start BTECH UV', 'Copy this text and start BWE/BTECH JSON',
+    'BWE/BTECH JSON', 'BWE/BCR JSON', 'BWE/BTECH CSV', 'B1TECH UV', 'BTECH UV',
+]
 
 def detect_format(content: str) -> str:
-    if not content:
-        return 'auto'
-    
-    # Try Chirp (most specific)
-    try:
-        if ChirpParser().parse(content):
-            return 'chirp'
-    except:
-        pass
+    """Recognises a format by its header. Returns 'auto' if it matches none of them."""
+    content = (content or '').strip().lstrip('\ufeff')
+    for prefix in CONTENT_PREFIXES:
+        if content.startswith(prefix):
+            content = content[len(prefix):].lstrip()
+            break
 
-    # Try Btech
-    try:
-        if BtechParser().parse(content):
-            return 'btech'
-    except:
-        pass
+    if content.startswith(('{', '[')):
+        return 'clipboard'
 
-    # Try Clipboard (most general)
-    try:
-        if ClipboardParser().parse(content):
-            return 'clipboard'
-    except:
-        pass
-
+    rows = read_csv_rows(content)
+    columns = list(rows[0]) if rows else []
+    if 'tx_freq_hz' in columns or 'rx_freq_hz' in columns:
+        return 'clipboard'
+    if any(c.startswith('tx_freq') for c in columns) and any(c.startswith('rx_freq') for c in columns):
+        return 'btech'
+    if 'frequency' in columns:
+        return 'chirp'
     return 'auto'
 
 class ConversionError(Exception):
@@ -130,7 +129,7 @@ def convert_format(content: str, input_format: str, output_format: str) -> tuple
     if input_format == 'auto':
         # If we still have 'auto', it means detection failed. 
         # We can't proceed without knowing the format.
-        return "", None
+        raise ConversionError("Couldn't recognise the input format. Check the file, or choose its format from the list.")
 
     try:
         # 1. Parse to internal channels
