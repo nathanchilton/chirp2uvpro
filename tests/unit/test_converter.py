@@ -29,7 +29,7 @@ def test_chirp_to_btech_basic():
     csv_content = "Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneF,DtcsCode,DtcsPolarity,RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment,URCALL,RPT1CALL,RPT2CALL,DVCODE\nN5RCA,146.780000,-,0.600000,Tone,131.8,8MA,023,NN,02fmt,Tone->Tone,FM,5.00,,4.0W,,,,,"
     output, warning = chirp_to_btech(csv_content)
     assert "N5RCA" in output
-    assert "146.78" in output
+    assert "N5RCA,146180000,146780000,13180,0,H,25000," in output
     assert warning is None
 
 def test_chirp_to_btech_large_input():
@@ -40,7 +40,9 @@ def test_chirp_to_btech_large_input():
         rows.append(f"Name{i},146.0,-,0.6,Tone,131.8,88.5,023,NN,0s,Tone->Tone,FM,5.0,,4.0W,,,,")
     csv_content = "\n".join(rows)
     output, warning = chirp_to_btech(csv_content)
-    assert warning is None
+    assert len(output.splitlines()) == 31
+    assert "Name29," in output and "Name30," not in output
+    assert "first 30 of 35 channels" in warning
 
 def test_chirp_to_btech_empty_input():
     output, warning = chirp_to_btech("")
@@ -77,7 +79,7 @@ def test_integration_pipeline():
     # 1. CHIRP -> BTECH
     btech_content, warning = chirp_to_btech(chirp_content)
     assert warning is None
-    assert "146.78" in btech_content
+    assert "TestChannel,146180000,146780000,13180,0,H,25000," in btech_content
     
     # 2. BTECH -> CHIRP
     output_chirp, warning = btech_to_chirp(btech_content)

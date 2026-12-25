@@ -45,7 +45,8 @@ class TestLosslessRoundTrip(unittest.TestCase):
         self.assertEqual(chirp_channels[0].tx_sub_audio_hz, 100.0)
         self.assertEqual(chirp_channels[0].name, 'Test Channel')
         self.assertEqual(chirp_channels[0].skip, False)
-        self.assertEqual(chirp_channels[0].location, 'Test Loc')
+        # The UV-Pro format has no location, and CHIRP requires a number
+        self.assertEqual(chirp_channels[0].location, '')
         
         chirp_content = self.chirp_generator.generate(chirp_channels)
         
@@ -56,7 +57,7 @@ class TestLosslessRoundTrip(unittest.TestCase):
         self.assertEqual(btech_channels_back[0].tx_sub_audio_hz, 100.0)
         self.assertEqual(btech_channels_back[0].name, 'Test Channel')
         self.assertEqual(btech_channels_back[0].skip, False)
-        self.assertEqual(btech_channels_back[0].location, 'Test Loc')
+        self.assertEqual(btech_channels_back[0].location, '1')
 
 if __name__ == "__main__":
     unittest.main()

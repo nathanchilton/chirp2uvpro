@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 import pandas as pd
 
 def read_csv_rows(content):
@@ -20,17 +21,6 @@ def is_true(val):
         return float(val) == 1.0
     except (ValueError, TypeError):
         return str(val).strip() == '1'
-
-def format_number_to_str(val):
-    """Converts a number to a string, removing .0 if it is an integer."""
-    try:
-        f = float(val)
-        if f.is_integer():
-            return f"{int(f)}"
-        else:
-            return f"{f}"
-    except (ValueError, TypeError):
-        return str(val)
 
 def format_freq_to_hz(freq_val):
     """Converts frequency to Hz. If value < 3000, assumes MHz. If < 3000000, assumes kHz. Otherwise assumes Hz."""
@@ -148,31 +138,31 @@ def format_sub_audio_to_mhz(sub_audio_val):
     except (ValueError, TypeError):
         return 0.0
 
+def parse_watts(p_str):
+    """Reads watts from text such as "5.0W" or "50". Returns None if there are none."""
+    match = re.fullmatch(r'\s*(\d+(?:\.\d+)?|\.\d+)\s*W?\s*', str(p_str), re.IGNORECASE)
+    return float(match.group(1)) if match else None
+
 def normalize_power(p_str):
-    """Normalizes power string to 'H', 'M', or 'L'."""
-    if pd.isna(p_str) or str(p_str).lower() == 'nan':
+    """Normalizes a level or a number of watts to 'H', 'M', or 'L'. Anything else is 'M'."""
+    level = str(p_str).strip().upper()
+    if level in ('H', 'M', 'L'):
+        return level
+    watts = parse_watts(level)
+    if watts is None:
         return 'M'
-    p_str = str(p_str).upper()
-    if p_str in ['H', '4.0W']:
+    # Matches format_power_to_chirp: H is 4.0W, M is 2.5W and L is 1.0W
+    if watts >= 4:
         return 'H'
-    if p_str in ['M', '2.5W']:
-        return 'M'
-    if p_str in ['L', '1.0W']:
-        return 'L'
-    return p_str
+    return 'M' if watts > 1 else 'L'
 
 def format_power_to_btech(p_str):
-    """Converts power string (H, M, L, 4.0W, etc.) to Btech format (H, M, L)."""
-    if pd.isna(p_str) or str(p_str).lower() == 'nan' or str(p_str).strip() == '':
-        return ''
-    p_str = str(p_str).upper()
-    p_map = {"H": "H", "M": "M", "L": "L", "4.0W": "H", "2.5W": "M", "1.0W": "L"}
-    return p_map.get(p_str, p_str)
+    """Converts a power level or a number of watts to BTECH format (H, M, L)."""
+    return normalize_power(p_str)
 
 def format_power_to_chirp(p_str):
-    """Converts power string (H, M, L, 4.0W, etc.) to Chirp format (4.0W, 2.5W, 1.0W)."""
-    if pd.isna(p_str) or str(p_str).lower() == 'nan' or str(p_str).strip() == '':
-        return ''
-    p_str = str(p_str).upper()
-    p_map = {"H": "4.0W", "M": "2.5W", "L": "1.0W", "4.0W": "4.0W", "2.5W": "2.5W", "1.0W": "1.0W"}
-    return p_map.get(p_str, p_str)
+    """Converts a power level to Chirp format (4.0W, 2.5W, 1.0W). A number of watts is kept."""
+    watts = parse_watts(p_str)
+    if watts is None:
+        watts = {'H': 4.0, 'M': 2.5, 'L': 1.0}[normalize_power(p_str)]
+    return f'{watts}W'

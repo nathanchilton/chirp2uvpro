@@ -147,12 +147,17 @@ class ChirpGenerator(BaseGenerator):
         if not channels:
             return ""
             
+        # CHIRP rejects rows without a whole-number Location, and UV-Pro files have none
+        locations = [ch.location for ch in channels]
+        if not all(loc.isdecimal() for loc in locations) or len(set(locations)) < len(locations):
+            locations = range(1, len(channels) + 1)
+
         rows = []
-        for ch in channels:
+        for ch, location in zip(channels, locations):
             ch_row = {}
             ch_rel_name = ch.name
             ch_row['Name'] = ch_rel_name
-            ch_row['Location'] = ch.location
+            ch_row['Location'] = location
             
             # Frequency is the receive frequency; Duplex and Offset say where to transmit
             ch_row['Frequency'] = f'{ch.rx_freq_hz / 1_000_000:.6f}'
@@ -197,8 +202,6 @@ class ChirpGenerator(BaseGenerator):
                 output_df[col] = ''
         
         output_df = output_df[chirp_cols]
-        if 'Location' not in output_df.columns:
-            output_df.insert(0, 'Location', range(len(output_df)))
 
         return output_df.to_csv(index=False)
 
