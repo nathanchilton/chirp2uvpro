@@ -1,6 +1,11 @@
 import argparse
+import os
 import sys
 import logging
+
+# "python src/cli/main.py" puts src/cli on the path, not the project root
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
 from src.converter.chirp import ChirpParser, ChirpGenerator
 from src.converter.btech import BtechParser, BtechGenerator
 from src.converter.clipboard import ClipboardParser, ClipboardGenerator
