@@ -19,9 +19,14 @@ def init_db():
                 input_filename TEXT,
                 output_filename TEXT,
                 status TEXT,
-                warning TEXT
+                warning TEXT,
+                session_id TEXT
             )
         ''')
+        # Databases from before history was per visitor. Their rows belong to nobody and stay hidden.
+        columns = [row['name'] for row in conn.execute('PRAGMA table_info(conversion_history)')]
+        if 'session_id' not in columns:
+            conn.execute('ALTER TABLE conversion_history ADD COLUMN session_id TEXT')
         conn.execute('''
             CREATE TABLE IF NOT EXISTS uploaded_files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

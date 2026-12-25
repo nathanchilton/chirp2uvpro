@@ -4,11 +4,12 @@ import traceback
 import logging
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from flask import Flask, render_template, request, send_file
+from flask import Flask, abort, render_template, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 from converter.logic import chirp_to_btech, btech_to_chirp, ConversionError
 from app.api.routes import api_bp, UPLOAD_FOLDER
-from database import init_db
+from app.visitor import load_secret_key, visitor_id
+from database import get_db_connection, init_db
 
 # Configure logging
 logging.basicConfig(level=logging.DEBUG, format='%(levelname)s: %(message)s')
@@ -17,7 +18,12 @@ logger = logging.getLogger(__name__)
 app = Flask(__name__, 
             static_folder='static', 
             template_folder='templates')
+app.config.update(
+    SECRET_KEY=load_secret_key(),
+    SESSION_COOKIE_SAMESITE='Lax',
+)
 app.register_blueprint(api_bp, url_prefix='/api')
+init_db()
 
 @app.errorhandler(Exception)
 def handle_exception(e):
@@ -53,10 +59,17 @@ def converter_text_ui():
 
 @app.route('/downloads/<filename>')
 def download_file(filename):
-    file_path = os.path.join(UPLOAD_FOLDER, filename)
-    return send_file(file_path, as_attachment=True)
+    """Serves a converted file, but only to the visitor who made it."""
+    conn = get_db_connection()
+    row = conn.execute(
+        'SELECT 1 FROM conversion_history WHERE output_filename = ? AND session_id = ?',
+        (filename, visitor_id())
+    ).fetchone()
+    conn.close()
+    if row is None:
+        abort(404)
+    return send_from_directory(UPLOAD_FOLDER, filename, as_attachment=True)
 
 if __name__ == '__main__':
-    init_db()
     app.run(debug=False, host='0.0.0.0', port=5000)
 

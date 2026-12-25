@@ -4,12 +4,22 @@ import uuid
 import html
 from flask import Blueprint, request, jsonify, render_template
 from converter.logic import convert_format, ConversionError
+from app.visitor import visitor_id
 from database import get_db_connection
 
 api_bp = Blueprint('api', __name__)
 # Use absolute path or relative to app root for consistency
 UPLOAD_FOLDER = os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'uploads'))
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+def record_conversion(input_filename, output_filename, warning):
+    conn = get_db_connection()
+    with conn:
+        conn.execute(
+            'INSERT INTO conversion_history (input_filename, output_filename, status, warning, session_id) VALUES (?, ?, ?, ?, ?)',
+            (input_filename, output_filename, 'success', warning, visitor_id())
+        )
+    conn.close()
 
 @api_bp.route('/health', methods=['GET'])
 def health_check():
@@ -51,12 +61,7 @@ def upload_file():
         with open(output_path, 'w') as f:
             f.write(output_csv)
             
-        conn = get_db_connection()
-        with conn:
-            conn.execute(
-                'INSERT INTO conversion_history (input_filename, output_filename, status, warning) VALUES (?, ?, ?, ?)',
-                (filename, output_filename, 'success', warning)
-            )
+        record_conversion(file.filename, output_filename, warning)
         
         download_url = f"/downloads/{output_filename}"
         warning_html = f'<div class="alert alert-warning mt-2 mb-0">{warning}</div>' if warning else ""
@@ -101,13 +106,7 @@ def paste_conversion():
         
         output_csv, warning = convert_format(content, input_format, output_format)
         
-        conn = get_db_connection()
-        with conn:
-            conn.execute(
-                'INSERT INTO conversion_history (input_filename, output_filename, status, warning) VALUES (?, ?, ?, ?)',
-                ('pasted_content', 'pasted_content', 'success', warning)
-            )
-        conn.close()
+        record_conversion('pasted_content', 'pasted_content', warning)
         
         if not output_csv:
             return 'Conversion produced no content', 200
@@ -154,7 +153,7 @@ def set_location():
 def history_fragment():
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute('SELECT input_filename, output_filename, status, warning, datetime(timestamp, \'localtime\') as timestamp FROM conversion_history ORDER BY timestamp DESC')
+    cur.execute('SELECT input_filename, output_filename, status, warning, datetime(timestamp, \'localtime\') as timestamp FROM conversion_history WHERE session_id = ? ORDER BY timestamp DESC, id DESC', (visitor_id(),))
     rows = cur.fetchall()
     conn.close()
     

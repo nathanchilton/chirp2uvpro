@@ -11,7 +11,7 @@ def test_database_persistence_file_upload(page: Page, clear_db):
     # 1. Prepare a dummy CSV file
     test_file_path = "tests/integration/test_upload.csv"
     with open(test_file_path, "w") as f:
-        f.write("column1,columnint\nvalue1,value2")
+        f.write("Location,Name,Frequency\n1,Test,146.52")
 
     try:
         # 2. Perform upload via Playwright
@@ -43,7 +43,7 @@ def test_database_persistence_text_paste(page: Page, clear_db):
     # 1. Perform paste via Playwright
     page.goto(BASE_URL)
     page.click("#text-tab")
-    csv_content = "column1,column2\nvalue1,value2"
+    csv_content = "Location,Name,Frequency\n1,Test,146.52"
     page.fill('textarea[name="content"]', csv_content)
     page.click('button[id="convert-button"]')
     # Wait for the paste to complete and result to be displayed
