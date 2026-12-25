@@ -89,7 +89,7 @@ class BtechParser(BaseParser):
                 'tx_sub_audio': find_col(['tx_sub_audio', 'ctcss', 'dcs', 'rToneFreq']),
                 'rx_sub_audio': find_col(['rx_sub_audio', 'ctcss', 'dcs', 'cToneF', 'cToneFreq']),
                 'tx_power': find_col(['tx_power', 'pad', 'power']),
-                'bandwidth': find_col(['bandwidth', 'TStep']),
+                'bandwidth': find_col(['bandwidth']),
 
                 'scan': find_col(['scan']),
                 'talk_around': find_col(['talk_around', 'ta']),

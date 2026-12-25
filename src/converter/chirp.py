@@ -16,6 +16,16 @@ from .utils import (
     duplex_from_freqs
 )
 
+# Modes the UV-Pro can use, as (modulation, bandwidth in Hz)
+CHIRP_MODES = {
+    '': ('FM', 25000),
+    'F': ('FM', 25000),
+    'FM': ('FM', 25000),
+    'NFM': ('FM', 12500),
+    'AM': ('AM', 25000),
+    'NAM': ('AM', 12500),
+}
+
 class ChirpParser(BaseParser):
     def parse(self, content: str) -> List[Channel]:
         if not content:
@@ -39,24 +49,18 @@ class ChirpParser(BaseParser):
             ch.location = row.get('location', '')
             self._parse_frequencies(ch, row)
 
-            try:
-                bw_val = float(row.get('tstep') or 25)
-                ch.bandwidth_hz = int(bw_val * 1000) if bw_val < 3000 else int(bw_val)
-            except ValueError:
-                ch.bandwidth_hz = 25000
-
+            self._parse_mode(ch, row)
             self._parse_tones(ch, row)
 
             ch.tx_power = row.get('power') or 'M'
-            ch.skip = is_true(row.get('skip', ''))
+            # CHIRP writes "S" for skip. Older versions of this converter wrote "1".
+            ch.skip = row.get('skip', '').upper() == 'S' or is_true(row.get('skip', ''))
 
             # Flags aren't part of CHIRP's format. ChirpGenerator adds them (as "TalkAround").
             for flag in ['scan', 'talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
                 value = row.get(flag.replace('_', ''), row.get(flag, ''))
                 if is_true(value):
                     setattr(ch, flag, True)
-
-            ch.rx_modulation = 'FM' if row.get('mode') in ('FM', 'F', '', None) else 'AM'
 
             channels.append(ch)
 
@@ -82,6 +86,14 @@ class ChirpParser(BaseParser):
 
         ch.tx_freq_hz = tx_freq_from_duplex(ch.rx_freq_hz, duplex, offset_hz)
         ch.duplex, ch.offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
+
+    def _parse_mode(self, ch, row):
+        """Mode gives both modulation and bandwidth. TStep is only the tuning step."""
+        mode = row.get('mode', '').upper()
+        if mode not in CHIRP_MODES:
+            ch.warnings.append(f"Mode '{mode}' isn't supported, so the channel is set to FM")
+        ch.rx_modulation, ch.bandwidth_hz = CHIRP_MODES.get(mode, ('FM', 25000))
+        ch.tx_modulation = ch.rx_modulation
 
     def _parse_tones(self, ch, row):
         """Tone says which of the tone and code columns apply; the rest hold unused defaults.
@@ -152,12 +164,12 @@ class ChirpGenerator(BaseGenerator):
 
             ch_row.update(self._tone_columns(ch.tx_sub_audio_hz, ch.rx_sub_audio_hz))
 
-            ch_row['Mode'] = 'FM' if ch.rx_modulation == 'FM' else 'AM'
-            ch_row['TStep'] = ch.bandwidth_hz / 1000
+            ch_row['Mode'] = ('N' if ch.bandwidth_hz <= 12500 else '') + ch.rx_modulation
+            ch_row['TStep'] = '5.00'
             ch_row['Power'] = format_power_to_chirp(ch.tx_power)
             
             ch_row.update({
-                 'Skip': '1' if ch.skip else '0',
+                 'Skip': 'S' if ch.skip else '',
                  'Scan': '1' if ch.scan else '0',
                  'TalkAround': '1' if ch.talk_around else '0',
                  'Mute': '1' if ch.mute else '0',
