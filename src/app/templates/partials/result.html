@@ -1,0 +1,15 @@
+<div class="mb-3">
+    <label class="form-label" for="converted-output">Result:</label>
+    <textarea class="form-control" id="converted-output" rows="15" readonly role="textbox">{{ output }}</textarea>
+</div>
+<div class="alert alert-success mb-0">
+    {{ message }}
+    {% if output_filename %}
+    <div class="mt-2">
+        <a href="/downloads/{{ output_filename }}" class="btn btn-sm btn-success" download="{{ output_filename }}">Download Converted File</a>
+    </div>
+    {% endif %}
+</div>
+{% if warning %}
+<div class="alert alert-warning mt-2 mb-0">{{ warning }}</div>
+{% endif %}

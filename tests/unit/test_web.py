@@ -23,7 +23,13 @@ def storage(tmp_path, monkeypatch):
 
 @pytest.fixture
 def new_visitor():
-    return main.app.test_client
+    """Returns a function that opens the page in a new browser."""
+    def open_page():
+        client = main.app.test_client()
+        page = client.get("/").text
+        client.environ_base["HTTP_X_CSRFTOKEN"] = re.search(r'name="csrf-token" content="([^"]+)"', page).group(1)
+        return client
+    return open_page
 
 
 def upload(client, content=CHIRP, name="mine.csv", **data):
@@ -66,3 +72,44 @@ def test_existing_database_gets_the_session_column(tmp_path, monkeypatch):
     database.init_db()
     assert "session_id" in [row["name"] for row in conn.execute("PRAGMA table_info(conversion_history)")]
     conn.close()
+
+
+@pytest.mark.parametrize("field", ["input_format", "output_format"])
+def test_request_text_is_never_returned_as_html(new_visitor, field):
+    script = "<script>alert(1)</script>"
+    client = new_visitor()
+    for response in (
+        client.post("/api/convert/paste", data={"content": CHIRP, field: script}),
+        client.post("/api/convert/paste", json={"content": CHIRP, field: script}),
+        upload(client, **{field: script}),
+    ):
+        assert response.status_code == 400
+        assert "Unsupported" in response.text
+        assert "<script>" not in response.text
+
+
+def test_names_are_escaped_in_results_and_history(new_visitor):
+    client = new_visitor()
+    content = "Location,Name,Frequency,Tone\n1,</textarea><img src=x>,146.52,TSQL-R\n"
+    response = upload(client, content, name="<img src=x>.csv")
+    assert response.status_code == 200
+    assert "TSQL-R" in response.text
+    assert "<img" not in response.text
+    assert "<img" not in client.get("/api/history/fragment").text
+
+
+def test_internal_errors_are_not_shown(new_visitor, monkeypatch):
+    def fail(*args):
+        raise RuntimeError("secret path /srv")
+    monkeypatch.setattr(routes, "convert_format", fail)
+    client = new_visitor()
+    for response in (upload(client), client.post("/api/convert/paste", data={"content": CHIRP})):
+        assert response.status_code == 500
+        assert "secret" not in response.text
+
+
+@pytest.mark.parametrize("path", ["/api/convert/upload", "/api/convert/paste", "/api/location"])
+def test_posts_without_a_csrf_token_are_refused(path):
+    response = main.app.test_client().post(path, data={"content": CHIRP})
+    assert response.status_code == 400
+    assert "expired" in response.text

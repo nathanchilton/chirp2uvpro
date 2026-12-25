@@ -1,11 +1,15 @@
 import pytest
 from src.app.main import app
 import json
+import re
 
 @pytest.fixture
 def client():
     app.config['TESTING'] = True
     with app.test_client() as client:
+        page = client.get('/').text
+        token = re.search(r'name="csrf-token" content="([^"]+)"', page).group(1)
+        client.environ_base['HTTP_X_CSRFTOKEN'] = token
         yield client
 
 def test_set_location_success(client):

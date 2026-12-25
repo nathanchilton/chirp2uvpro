@@ -26,7 +26,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     const response = await fetch('/api/location', {
                         method: 'POST',
                         headers: {
-                            'Content-Type': 'application/json'
+                            'Content-Type': 'application/json',
+                            'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content
                         },
                         body: JSON.stringify({
                             latitude: lat,
@@ -106,6 +107,17 @@ document.addEventListener('DOMContentLoaded', () => {
                         textContent.classList.remove('hidden');
                     }
                 }
+            }
+        }
+    });
+
+    // HTMX ignores 4xx and 5xx responses by default, which would hide our error messages
+    document.addEventListener('htmx:beforeSwap', (event) => {
+        const isHtml = (event.detail.xhr.getResponseHeader('Content-Type') || '').startsWith('text/html');
+        if (event.detail.target.id === 'result' && event.detail.xhr.status >= 400) {
+            event.detail.shouldSwap = true;
+            if (!isHtml) {
+                event.detail.serverResponse = '<div class="alert alert-danger mb-0">Something went wrong. Try again.</div>';
             }
         }
     });

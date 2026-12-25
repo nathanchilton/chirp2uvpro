@@ -233,6 +233,7 @@ button {
 }
 
 .alert-warning {
+    white-space: pre-line; /* one warning per line */
     background-color: rgba(251, 191, 36, 0.1);
     color: var(--warning);
     border-color: rgba(251, 191, 36, 0.2);

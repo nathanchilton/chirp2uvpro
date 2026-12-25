@@ -1,13 +1,16 @@
 import os
-import sqlite3
 import uuid
-import html
-from flask import Blueprint, request, jsonify, render_template
+from flask import Blueprint, current_app, request, jsonify, render_template
+from werkzeug.exceptions import HTTPException
 from converter.logic import convert_format, ConversionError
 from app.visitor import visitor_id
 from database import get_db_connection
 
 api_bp = Blueprint('api', __name__)
+
+OUTPUT_FORMATS = ('chirp', 'btech', 'clipboard')
+INPUT_FORMATS = ('auto',) + OUTPUT_FORMATS
+
 # Use absolute path or relative to app root for consistency
 UPLOAD_FOLDER = os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'uploads'))
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -25,22 +28,28 @@ def record_conversion(input_filename, output_filename, warning):
 def health_check():
     return 'OK', 200
 
+def alert(message, status, level='danger'):
+    return render_template('partials/alert.html', message=message, level=level), status
+
+def convert_request(content, form):
+    """Converts using the formats named in a request. Returns (output, warning)."""
+    input_format = form.get('input_format', 'auto')
+    output_format = form.get('output_format', 'btech')
+    if input_format not in INPUT_FORMATS:
+        raise ConversionError('Unsupported input format')
+    if output_format not in OUTPUT_FORMATS:
+        raise ConversionError('Unsupported output format')
+    return convert_format(content, input_format, output_format)
+
 @api_bp.route('/convert/upload', methods=['POST'])
 def upload_file():
     if 'file' not in request.files:
-        return '<div class="alert alert-danger mb-0">No file part</div>', 400
+        return alert('No file part', 400)
     file = request.files['file']
     if file.filename == '':
-        return '<div class="api-alert alert-danger mb-0">No selected file</div>', 400
+        return alert('No selected file', 400)
     
     try:
-        input_format_raw = request.form.get('input_format', 'auto')
-        output_format_raw = request.form.get('output_format', 'btech')
-        
-        # In case of defaults, we want to know what was actually used
-        input_format = input_format_raw
-        output_format = output_format_raw
-        
         filename = str(uuid.uuid4()) + "_" + file.filename
         file_path = os.path.join(UPLOAD_FOLDER, filename)
         file.save(file_path)
@@ -49,10 +58,10 @@ def upload_file():
         with open(file_path, 'r') as f:
             csv_content = f.read()
         
-        output_csv, warning = convert_format(csv_content, input_format, output_format)
+        output_csv, warning = convert_request(csv_content, request.form)
         
         if not output_csv:
-            return '<div class="alert alert-info mb-0">Conversion produced no content</div>', 200
+            return alert('Conversion produced no content', 200, 'info')
         
         # Create output filename
         output_filename = f"converted_{uuid.uuid4()}.csv"
@@ -63,75 +72,50 @@ def upload_file():
             
         record_conversion(file.filename, output_filename, warning)
         
-        download_url = f"/downloads/{output_filename}"
-        warning_html = f'<div class="alert alert-warning mt-2 mb-0">{warning}</div>' if warning else ""
-        
-        return f'''
-        <div class="mb-3">
-            <label class="form-label">Result:</label>
-            <textarea class="form-control" rows="15" readonly role="textbox">{html.escape(output_csv)}</textarea>
-        </div>
-        <div class="alert alert-success mb-0">
-            File uploaded and converted successfully!
-            <div class="mt-2">
-                <a href="{download_url}" class="btn btn-sm btn-success" download="{output_filename}">Download Converted File</a>
-            </div>
-        </div>
-        {warning_html}
-        ''', 200
+        return render_template(
+            'partials/result.html',
+            message='File uploaded and converted successfully!',
+            output=output_csv,
+            output_filename=output_filename,
+            warning=warning,
+        )
         
     except ConversionError as e:
-        return f'<div class="alert alert-danger mb-0">Conversion Error: {str(e)}</div>', 400
-    except Exception as e:
-        import traceback
-        print(f"Error in upload_file: {str(e)}")
-        traceback.print_exc()
-        return f'<div class="api-alert alert-danger mb-0">Error: {str(e)}</div>', 500
+        return alert(f'Conversion Error: {e}', 400)
+    except Exception:
+        current_app.logger.exception('Upload conversion failed')
+        return alert('Something went wrong while converting the file.', 500)
 
 @api_bp.route('/convert/paste', methods=['POST'])
 def paste_conversion():
     try:
-        if request.is_json:
-            data = request.get_json()
-            content = data.get('content', '')
-            input_format = data.get('input_format', 'auto')
-            output_format = data.get('output_format', 'btech')
-        else:
-            content = request.form.get('content', '')
-            input_format = request.form.get('input_format', 'auto')
-            output_format = request.form.get('output_format', 'btech')
+        data = request.get_json() if request.is_json else request.form
+        content = data.get('content', '')
 
         if not content:
-            return 'No content provided', 400
+            return alert('No content provided', 400)
         
-        output_csv, warning = convert_format(content, input_format, output_format)
-        
-        record_conversion('pasted_content', 'pasted_content', warning)
+        output_csv, warning = convert_request(content, data)
         
         if not output_csv:
-            return 'Conversion produced no content', 200
+            return alert('Conversion produced no content', 200, 'info')
+
+        record_conversion('pasted_content', 'pasted_content', warning)
         
-        # Create output filename for the session (since we don't save it to a file in paste mode, 
-        # but we want to show it in the textarea)
-        # We'll just show it in the textarea as in upload_file.
-        
-        warning_html = f'<div class="alert alert-warning mt-2 mb-0">{warning}</div>' if warning else ""
-        
-        return f'''
-        <div class="mb-3">
-            <label class="form-label">Result:</label>
-            <textarea class="form-control" rows="15" readonly role="textbox">{html.escape(output_csv)}</textarea>
-        </div>
-        <div class="alert alert-success mb-0">
-            Content pasted and converted successfully!
-            {warning_html}
-        </div>
-        ''', 200
+        return render_template(
+            'partials/result.html',
+            message='Content pasted and converted successfully!',
+            output=output_csv,
+            warning=warning,
+        )
 
     except ConversionError as e:
-        return f"Unsupported input format: {str(e)}", 400
-    except Exception as e:
-        return str(e), 500
+        return alert(f'Conversion Error: {e}', 400)
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception('Paste conversion failed')
+        return alert('Something went wrong while converting the content.', 500)
 
 
 @api_bp.route('/location', methods=['POST'])

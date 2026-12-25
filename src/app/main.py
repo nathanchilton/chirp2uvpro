@@ -5,6 +5,7 @@ import logging
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from flask import Flask, abort, render_template, request, send_from_directory
+from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.exceptions import HTTPException
 from converter.logic import chirp_to_btech, btech_to_chirp, ConversionError
 from app.api.routes import api_bp, UPLOAD_FOLDER
@@ -21,9 +22,17 @@ app = Flask(__name__,
 app.config.update(
     SECRET_KEY=load_secret_key(),
     SESSION_COOKIE_SAMESITE='Lax',
+    # The token lasts as long as the session, so a page left open keeps working
+    WTF_CSRF_TIME_LIMIT=None,
 )
+CSRFProtect(app)
 app.register_blueprint(api_bp, url_prefix='/api')
 init_db()
+
+@app.errorhandler(CSRFError)
+def handle_csrf_error(e):
+    message = 'This page has expired. Reload it and try again.'
+    return render_template('partials/alert.html', message=message, level='danger'), 400
 
 @app.errorhandler(Exception)
 def handle_exception(e):
@@ -33,7 +42,7 @@ def handle_exception(e):
 
     app.logger.error("An unhandled exception occurred:")
     app.logger.error(traceback.format_exc())
-    return {"error": "Internal Server Error", "message": str(e)}, 500
+    return {"error": "Internal Server Error"}, 500
 
 @app.route('/health')
 def health_check():
