@@ -16,6 +16,8 @@ from database import get_db_connection, init_db
 logging.basicConfig(level=logging.DEBUG, format='%(levelname)s: %(message)s')
 logger = logging.getLogger(__name__)
 
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024
+
 app = Flask(__name__, 
             static_folder='static', 
             template_folder='templates')
@@ -24,6 +26,9 @@ app.config.update(
     SESSION_COOKIE_SAMESITE='Lax',
     # The token lasts as long as the session, so a page left open keeps working
     WTF_CSRF_TIME_LIMIT=None,
+    # The biggest sample file, with 197 channels, is about 15 KB
+    MAX_CONTENT_LENGTH=MAX_UPLOAD_BYTES,
+    MAX_FORM_MEMORY_SIZE=MAX_UPLOAD_BYTES,
 )
 CSRFProtect(app)
 app.register_blueprint(api_bp, url_prefix='/api')
@@ -33,6 +38,11 @@ init_db()
 def handle_csrf_error(e):
     message = 'This page has expired. Reload it and try again.'
     return render_template('partials/alert.html', message=message, level='danger'), 400
+
+@app.errorhandler(413)
+def handle_too_large(e):
+    message = f'That is too large. The limit is {MAX_UPLOAD_BYTES // 1024 // 1024} MB.'
+    return render_template('partials/alert.html', message=message, level='danger'), 413
 
 @app.errorhandler(Exception)
 def handle_exception(e):
@@ -80,5 +90,5 @@ def download_file(filename):
     return send_from_directory(UPLOAD_FOLDER, filename, as_attachment=True)
 
 if __name__ == '__main__':
-    app.run(debug=False, host='0.0.0.0', port=5000)
+    app.run(debug=False, host=os.environ.get('HOST', '127.0.0.1'), port=5000)
 

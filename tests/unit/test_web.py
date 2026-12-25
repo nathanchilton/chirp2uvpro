@@ -1,5 +1,6 @@
 """Web routes, using Flask's test client. Each client has its own cookies, so it acts as one visitor."""
 import io
+import os
 import re
 
 import pytest
@@ -113,3 +114,54 @@ def test_posts_without_a_csrf_token_are_refused(path):
     response = main.app.test_client().post(path, data={"content": CHIRP})
     assert response.status_code == 400
     assert "expired" in response.text
+
+
+def test_uploads_are_not_kept(new_visitor, storage):
+    client = new_visitor()
+    upload(client, name="../../evil.csv")
+    upload(client, "not,a\nradio,file\n")
+    saved = [path.name for path in storage.rglob("*") if path.name != "app.db"]
+    assert len(saved) == 1
+    assert saved[0].startswith("converted_")
+    assert not (storage.parent.parent / "evil.csv").exists()
+
+
+def test_old_files_and_history_are_deleted(new_visitor, storage):
+    client = new_visitor()
+    old_link = download_link(upload(client, name="old.csv"))
+    old_file = storage / old_link.rsplit("/", 1)[1]
+    old_upload = storage / "0b0f7a3e-8c1d-4d8e-9d3b-1f2e3d4c5b6a_from old version.csv"
+    unrelated = storage / "notes.csv"
+    for path in (old_upload, unrelated):
+        path.write_text("x")
+    for path in (old_file, old_upload, unrelated):
+        os.utime(path, (0, 0))
+    conn = database.get_db_connection()
+    with conn:
+        conn.execute("UPDATE conversion_history SET timestamp = '2020-01-01 00:00:00'")
+    conn.close()
+
+    new_link = download_link(upload(client, name="new.csv"))
+    assert not old_file.exists() and not old_upload.exists()
+    assert unrelated.exists()
+    assert client.get(new_link).status_code == 200
+    history = client.get("/api/history/fragment").text
+    assert "new.csv" in history and "old.csv" not in history
+
+
+def test_size_limit(new_visitor):
+    client = new_visitor()
+    too_big = "x" * (main.MAX_UPLOAD_BYTES + 1)
+    for response in (upload(client, too_big), client.post("/api/convert/paste", data={"content": too_big})):
+        assert response.status_code == 413
+        assert "too large" in response.text
+    # Flask's own limit for form text is 500 kB, less than ours
+    padding = "#" + "x" * 1_000_000 + "\n"
+    assert client.post("/api/convert/paste", data={"content": padding + CHIRP}).status_code == 200
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "cp1252"])
+def test_upload_encodings(new_visitor, encoding):
+    content = "Location,Name,Frequency\n1,Caf\u00e9,146.52\n".encode(encoding)
+    response = new_visitor().post("/api/convert/upload", data={"file": (io.BytesIO(content), "a.csv")})
+    assert "Caf\u00e9,146520000" in response.text

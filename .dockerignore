@@ -10,3 +10,5 @@ src/database/secret_key
 *.log
 .docker-compose.yml.swp
 uploads/
+.env
+.env.*

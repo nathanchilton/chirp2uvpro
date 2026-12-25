@@ -19,7 +19,6 @@ from .utils import (
 
 class BtechParser(BaseParser):
     def parse(self, content: str) -> List[Channel]:
-        print(f"DEBUG: content repr: {repr(content)}")
         if not content:
             return []
 

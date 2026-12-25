@@ -27,8 +27,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy the rest of the application code into the container
 COPY . .
 
-# Create the uploads directory if it doesn't exist
-RUN mkdir -p uploads
+# Run as an ordinary user that can only write to /data (database, converted files, secret key)
+RUN useradd --system --uid 10001 appuser && install -d -o appuser /data
+ENV DATA_DIR=/data
+VOLUME /data
+USER appuser
+
+# Listen on all of the container's interfaces. docker-compose.yml limits who can reach it.
+ENV HOST=0.0.0.0
 
 # Expose the port the app runs on
 EXPOSE 5000

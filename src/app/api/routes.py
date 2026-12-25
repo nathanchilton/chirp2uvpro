@@ -1,21 +1,50 @@
+import contextlib
 import os
+import re
+import time
 import uuid
 from flask import Blueprint, current_app, request, jsonify, render_template
 from werkzeug.exceptions import HTTPException
 from converter.logic import convert_format, ConversionError
 from app.visitor import visitor_id
-from database import get_db_connection
+from database import DATA_DIR, get_db_connection
 
 api_bp = Blueprint('api', __name__)
 
 OUTPUT_FORMATS = ('chirp', 'btech', 'clipboard')
 INPUT_FORMATS = ('auto',) + OUTPUT_FORMATS
 
-# Use absolute path or relative to app root for consistency
-UPLOAD_FOLDER = os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'uploads'))
+# Holds converted files. What visitors upload is never written to disk.
+UPLOAD_FOLDER = os.path.join(DATA_DIR or os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'uploads')
+RETENTION_DAYS = float(os.environ.get('RETENTION_DAYS', 7))
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
+# "converted_<uuid>.csv", and "<uuid>_<name>" for the uploads that older versions kept
+STORED_NAME = re.compile(r'(converted_)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}[._]')
+
+def delete_expired():
+    """Deletes converted files and history older than RETENTION_DAYS."""
+    cutoff = time.time() - RETENTION_DAYS * 86400
+    for name in os.listdir(UPLOAD_FOLDER):
+        path = os.path.join(UPLOAD_FOLDER, name)
+        # Another request may delete the same file first
+        with contextlib.suppress(FileNotFoundError):
+            if STORED_NAME.match(name) and os.path.getmtime(path) < cutoff:
+                os.remove(path)
+    conn = get_db_connection()
+    with conn:
+        conn.execute("DELETE FROM conversion_history WHERE timestamp < datetime(?, 'unixepoch')", (cutoff,))
+    conn.close()
+
+def decode_upload(data):
+    """CHIRP and the UV-Pro app write UTF-8. Spreadsheets may save as Windows-1252 instead."""
+    try:
+        return data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return data.decode('cp1252', errors='replace')
+
 def record_conversion(input_filename, output_filename, warning):
+    delete_expired()
     conn = get_db_connection()
     with conn:
         conn.execute(
@@ -50,15 +79,7 @@ def upload_file():
         return alert('No selected file', 400)
     
     try:
-        filename = str(uuid.uuid4()) + "_" + file.filename
-        file_path = os.path.join(UPLOAD_FOLDER, filename)
-        file.save(file_path)
-        
-        # Read content for conversion
-        with open(file_path, 'r') as f:
-            csv_content = f.read()
-        
-        output_csv, warning = convert_request(csv_content, request.form)
+        output_csv, warning = convert_request(decode_upload(file.read()), request.form)
         
         if not output_csv:
             return alert('Conversion produced no content', 200, 'info')
@@ -67,7 +88,7 @@ def upload_file():
         output_filename = f"converted_{uuid.uuid4()}.csv"
         output_path = os.path.join(UPLOAD_FOLDER, output_filename)
         
-        with open(output_path, 'w') as f:
+        with open(output_path, 'w', encoding='utf-8') as f:
             f.write(output_csv)
             
         record_conversion(file.filename, output_filename, warning)
