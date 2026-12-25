@@ -135,6 +135,12 @@ cat input.csv | python src/cli/main.py convert --from chirp --to btech
 
 ## 🧪 Running Tests
 
+Install the test dependencies first:
+```bash
+pip install -r requirements-dev.txt
+playwright install chromium
+```
+
 ### Unit Tests
 Run the unit tests using pytest:
 ```bash
