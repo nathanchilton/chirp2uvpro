@@ -45,7 +45,6 @@ def decode_upload(data):
         return data.decode('cp1252', errors='replace')
 
 def record_conversion(input_filename, output_filename, warning):
-    delete_expired()
     conn = get_db_connection()
     with conn:
         conn.execute(
@@ -86,6 +85,9 @@ def upload_file():
         if not output_csv:
             return alert('Conversion produced no content', 200, 'info')
         
+        # Before saving, so that a RETENTION_DAYS of 0 doesn't delete the new file
+        delete_expired()
+
         # Create output filename
         output_filename = f"converted_{uuid.uuid4()}.csv"
         output_path = os.path.join(UPLOAD_FOLDER, output_filename)
@@ -124,6 +126,7 @@ def paste_conversion():
         if not output_csv:
             return alert('Conversion produced no content', 200, 'info')
 
+        delete_expired()
         record_conversion('pasted_content', 'pasted_content', warning)
         
         return render_template(

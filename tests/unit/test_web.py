@@ -165,3 +165,9 @@ def test_upload_encodings(new_visitor, encoding):
     content = "Location,Name,Frequency\n1,Caf\u00e9,146.52\n".encode(encoding)
     response = new_visitor().post("/api/convert/upload", data={"file": (io.BytesIO(content), "a.csv")})
     assert "Caf\u00e9,146520000" in response.text
+
+
+def test_new_file_can_be_downloaded_when_nothing_is_kept(new_visitor, monkeypatch):
+    monkeypatch.setattr(routes, "RETENTION_DAYS", 0)
+    client = new_visitor()
+    assert client.get(download_link(upload(client))).status_code == 200
