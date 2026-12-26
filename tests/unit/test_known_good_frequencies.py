@@ -83,3 +83,15 @@ def test_file_from_old_version_with_swapped_frequencies_is_reported():
     [channel] = BtechParser().parse(content)
     assert (channel.tx_freq_hz, channel.rx_freq_hz) == (146_780_000, 146_180_000)
     assert "swapped TX and RX" in channel.warnings[0]
+
+
+def test_short_rows_do_not_discard_the_file():
+    """Rows may leave out trailing empty cells."""
+    good = "1,GOOD,146.780000,-,0.600000,FM"
+    for rows in ([good, "2,SHORT"], ["2,SHORT", good]):
+        content = "\n".join(["Location,Name,Frequency,Duplex,Offset,Mode", *rows])
+        result = convert(content, "auto", "btech")
+        assert {ch.name: (ch.tx_freq_hz, ch.rx_freq_hz) for ch in result.channels} == {
+            "GOOD": (146_180_000, 146_780_000), "SHORT": (0, 0),
+        }
+        assert "No receive frequency (SHORT)" in result.warning

@@ -1,6 +1,7 @@
 import csv
 import io
 import re
+from itertools import zip_longest
 import pandas as pd
 
 def read_csv_rows(content):
@@ -13,7 +14,8 @@ def read_csv_rows(content):
              if line.strip() and not line.startswith('#')]
     reader = csv.reader(io.StringIO(''.join(lines), newline=''))
     header = [name.strip().lower() for name in next(reader, [])]
-    return [dict(zip(header, (value.strip() for value in row))) for row in reader]
+    # Rows may leave out trailing empty cells
+    return [dict(zip_longest(header, (value.strip() for value in row[:len(header)]), fillvalue='')) for row in reader]
 
 def is_true(val):
     """Checks if a value represents True."""
