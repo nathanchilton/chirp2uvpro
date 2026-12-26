@@ -34,3 +34,16 @@ def test_channels_over_the_limit_are_flagged_only_where_it_applies():
     flagged = [row["number"] for row in preview_rows(channels, "btech") if row["problems"]]
     assert flagged == [31]
     assert not any(row["problems"] for row in preview_rows(channels, "chirp"))
+
+
+def test_missing_transmit_frequency_is_flagged():
+    content = "title,tx_freq,rx_freq,tx_dis\nBAD,0,146520000,0\nRXONLY,0,146520000,1\n"
+    result = convert(content, "btech", "chirp")
+    assert [row["problems"] for row in preview_rows(result.channels, "chirp")] == [["No transmit frequency"], []]
+    assert result.warning == "No transmit frequency (BAD)."
+
+
+def test_a_problem_with_both_tones_is_listed_once():
+    content = "title,tx_freq,rx_freq,tx_sub_audio,rx_sub_audio\nA,146520000,146520000,999,999\n"
+    result = convert(content, "btech", "chirp")
+    assert result.warning == "Unusable tone or DCS code '999' was left out (A)."

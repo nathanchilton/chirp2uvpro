@@ -76,7 +76,7 @@ class ChirpParser(BaseParser):
             duplex = ''
         elif duplex == 'off':
             ch.tx_dis = True
-        elif duplex in ('+', '-'):
+        elif duplex == '+' or (duplex == '-' and not 0 < ch.rx_freq_hz <= offset_hz):
             if offset_hz == 0:
                 ch.warnings.append(f"Duplex is '{duplex}' but there is no Offset, so the channel is simplex")
         elif duplex != 'split' or offset_hz == 0:

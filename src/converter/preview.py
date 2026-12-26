@@ -5,9 +5,12 @@ from .utils import is_dcs_code, normalize_power
 
 def channel_problems(ch: Channel) -> list[str]:
     """Returns what is wrong with a channel, whatever format it is converted to."""
-    problems = list(ch.warnings)
+    # TX and RX can have the same problem
+    problems = list(dict.fromkeys(ch.warnings))
     if ch.rx_freq_hz <= 0:
         problems.append("No receive frequency")
+    elif ch.tx_freq_hz <= 0 and not ch.tx_dis:
+        problems.append("No transmit frequency")
     return problems
 
 

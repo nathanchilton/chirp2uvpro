@@ -10,7 +10,7 @@ import pytest
 
 from src.converter.btech import BtechParser
 from src.converter.chirp import ChirpGenerator, ChirpParser
-from src.converter.logic import convert_format
+from src.converter.logic import convert, convert_format
 from src.converter.models import Channel
 
 CHIRP_HEADER = (
@@ -95,3 +95,11 @@ def test_short_rows_do_not_discard_the_file():
             "GOOD": (146_180_000, 146_780_000), "SHORT": (0, 0),
         }
         assert "No receive frequency (SHORT)" in result.warning
+
+
+def test_chirp_offset_below_zero_disables_transmit():
+    """An offset typed in kHz would otherwise give a negative transmit frequency."""
+    channel = ChirpParser().parse(chirp_file("146.520000", "-", "600"))[0]
+    assert channel.tx_dis
+    assert channel.tx_freq_hz == channel.rx_freq_hz == 146_520_000
+    assert "transmit is disabled" in channel.warnings[0]
