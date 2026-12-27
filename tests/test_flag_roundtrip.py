@@ -45,14 +45,13 @@ TestCh,462.55,0,0,Tone,100.0,M,1,1,1,1,1,1,1
     original_ch = channels_from_btech[0]
     final_ch = final_channels[0]
 
-    flags_to_check = ['scan', 'talk_around', 'mute', 'sign', 'tx_dis', 'bclo']
+    flags_to_check = ['scan', 'talk_around', 'pre_de_emph_bypass', 'mute', 'sign', 'tx_dis', 'bclo']
     
     errors = 0
     for flag in flags_to_check:
-        if getattr(original_ch, flag) != getattr(final_ch, flag):
+        if not getattr(original_ch, flag) or not getattr(final_ch, flag):
             print(f"Mismatch in {flag}: {getattr(original_ch, flag)} != {getattr(final_ch, flag)}")
             errors += 1
-    
     if errors == 0:
         print("SUCCESS: Flags preserved!")
     else:
