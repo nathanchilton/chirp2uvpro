@@ -3,7 +3,11 @@
     <li class="list-group-item">
         <div>
             <span class="badge bg-secondary me-2">{{ row[2] }}</span>
+            {% if row[1] == 'pasted_content' %}
+            {{ row[0] }}
+            {% else %}
             <a href="/downloads/{{ row[1] }}" class="text-decoration-none">{{ row[0] }} &rarr; {{ row[1] }}</a>
+            {% endif %}
             {% if row[3] %}
             <div class="small text-warning mt-1">{{ row[3] }}</div>
             {% endif %}

@@ -4,20 +4,45 @@ import traceback
 import logging
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from flask import Flask, render_template, request, send_file
+from flask import Flask, abort, render_template, request, send_from_directory
+from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.exceptions import HTTPException
 from converter.logic import chirp_to_btech, btech_to_chirp, ConversionError
 from app.api.routes import api_bp, UPLOAD_FOLDER
-from database import init_db
+from app.visitor import load_secret_key, visitor_id
+from database import get_db_connection, init_db
 
 # Configure logging
 logging.basicConfig(level=logging.DEBUG, format='%(levelname)s: %(message)s')
 logger = logging.getLogger(__name__)
 
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024
+
 app = Flask(__name__, 
             static_folder='static', 
             template_folder='templates')
+app.config.update(
+    SECRET_KEY=load_secret_key(),
+    SESSION_COOKIE_SAMESITE='Lax',
+    # The token lasts as long as the session, so a page left open keeps working
+    WTF_CSRF_TIME_LIMIT=None,
+    # The biggest sample file, with 197 channels, is about 15 KB
+    MAX_CONTENT_LENGTH=MAX_UPLOAD_BYTES,
+    MAX_FORM_MEMORY_SIZE=MAX_UPLOAD_BYTES,
+)
+CSRFProtect(app)
 app.register_blueprint(api_bp, url_prefix='/api')
+init_db()
+
+@app.errorhandler(CSRFError)
+def handle_csrf_error(e):
+    message = 'This page has expired. Reload it and try again.'
+    return render_template('partials/alert.html', message=message, level='danger'), 400
+
+@app.errorhandler(413)
+def handle_too_large(e):
+    message = f'That is too large. The limit is {MAX_UPLOAD_BYTES // 1024 // 1024} MB.'
+    return render_template('partials/alert.html', message=message, level='danger'), 413
 
 @app.errorhandler(Exception)
 def handle_exception(e):
@@ -27,7 +52,7 @@ def handle_exception(e):
 
     app.logger.error("An unhandled exception occurred:")
     app.logger.error(traceback.format_exc())
-    return {"error": "Internal Server Error", "message": str(e)}, 500
+    return {"error": "Internal Server Error"}, 500
 
 @app.route('/health')
 def health_check():
@@ -53,10 +78,17 @@ def converter_text_ui():
 
 @app.route('/downloads/<filename>')
 def download_file(filename):
-    file_path = os.path.join(UPLOAD_FOLDER, filename)
-    return send_file(file_path, as_attachment=True)
+    """Serves a converted file, but only to the visitor who made it."""
+    conn = get_db_connection()
+    row = conn.execute(
+        'SELECT 1 FROM conversion_history WHERE output_filename = ? AND session_id = ?',
+        (filename, visitor_id())
+    ).fetchone()
+    conn.close()
+    if row is None:
+        abort(404)
+    return send_from_directory(UPLOAD_FOLDER, filename, as_attachment=True)
 
 if __name__ == '__main__':
-    init_db()
-    app.run(debug=False, host='0.0.0.0', port=5000)
+    app.run(debug=False, host=os.environ.get('HOST', '127.0.0.1'), port=5000)
 

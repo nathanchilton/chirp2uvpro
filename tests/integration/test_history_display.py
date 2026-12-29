@@ -1,5 +1,4 @@
 import pytest
-import sqlite3
 from playwright.sync_api import Page, expect
 from tests.integration.config import BASE_URL
 
@@ -16,22 +15,18 @@ def test_history_display_with_records(page: Page, clear_db):
     """
     Test that conversion history items are displayed when they exist.
     """
-    # 1. Insert a dummy record into the database
-    conn = sqlite3.connect('src/database/app.db')
-    cursor = conn.cursor()
-    cursor.execute(
-        "INSERT INTO conversion_history (input_filename, output_filename, status, warning) VALUES (?, ?, ?, ?)",
-        ("test_orig.csv", "test_con.csv", "success", None)
-    )
-    conn.commit()
-    conn.close()
+    # 1. Convert a file, since visitors only see their own history
+    page.goto(BASE_URL)
+    page.set_input_files('#file-input', "tests/data/test_upload.csv")
+    page.click('#upload-button')
+    expect(page.locator("#result")).to_contain_text("converted successfully!")
 
-    # 2. Navigate to the application
+    # 2. Reload the application
     page.goto(BASE_URL)
 
     # 3. Verify the history item is displayed
     history_item = page.locator(".history-list .list-group-item")
     expect(history_item).to_be_visible()
-    expect(history_item).to_contain_text("test_orig.csv")
-    expect(history_item).to_contain_text("test_con.csv")
+    expect(history_item).to_contain_text("test_upload.csv")
+    expect(history_item).to_contain_text("converted_")
     expect(history_item).to_contain_text("success")
