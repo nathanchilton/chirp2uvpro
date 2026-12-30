@@ -82,6 +82,27 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // Choosing channels in the preview
+    document.addEventListener('change', (event) => {
+        const form = event.target.closest('#selection-form');
+        if (!form) return;
+
+        const boxes = [...form.querySelectorAll('input[name="channel"]')];
+        const selectAll = form.querySelector('#select-all');
+        if (event.target === selectAll) {
+            boxes.forEach(box => { box.checked = selectAll.checked; });
+        }
+        const count = boxes.filter(box => box.checked).length;
+        selectAll.checked = count === boxes.length;
+        selectAll.indeterminate = count > 0 && count < boxes.length;
+        form.querySelector('#selection-count').textContent = `${count} of ${boxes.length} selected`;
+        form.querySelector('#convert-selected').disabled = count === 0;
+
+        // The result no longer matches the selection, so don't let anyone download it by mistake
+        document.getElementById('conversion-output')?.classList.add('hidden');
+        document.getElementById('selection-changed')?.classList.remove('hidden');
+    });
+
     // 2. Handle tab switching by toggling visibility
     document.addEventListener('click', (event) => {
         const tab = event.target.closest('.nav-link');

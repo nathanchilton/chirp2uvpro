@@ -1,13 +1,23 @@
 {% if warning %}
 <div class="alert alert-warning mb-3">{{ warning }}</div>
 {% endif %}
-<div class="mb-3">
+<form class="mb-3" id="selection-form" hx-post="/api/convert/selection" hx-target="#result" hx-swap="innerHTML">
+    <input type="hidden" name="content" value="{{ content }}">
+    <input type="hidden" name="input_format" value="{{ input_format }}">
+    <input type="hidden" name="output_format" value="{{ output_format }}">
+    {% if input_filename is not none %}
+    <input type="hidden" name="input_filename" value="{{ input_filename }}">
+    {% endif %}
     <h3 id="preview-title">Check your channels</h3>
     <div class="channel-preview" tabindex="0" role="region" aria-labelledby="preview-title">
         <table>
             <thead>
                 <tr>
+                    <th scope="col"><input type="checkbox" id="select-all" aria-label="Select all channels"{% if selected | length == rows | length %} checked{% endif %}></th>
                     <th scope="col">#</th>
+                    {% if groups | length > 1 %}
+                    <th scope="col">Group</th>
+                    {% endif %}
                     <th scope="col">Name</th>
                     <th scope="col">RX (MHz)</th>
                     <th scope="col">TX (MHz)</th>
@@ -22,7 +32,11 @@
             <tbody>
                 {% for row in rows %}
                 <tr{% if row.problems %} class="has-problem"{% endif %}>
+                    <td><input type="checkbox" name="channel" value="{{ row.number }}" aria-label="Channel {{ row.number }} {{ row.name }}"{% if row.number in selected %} checked{% endif %}></td>
                     <td>{{ row.number }}</td>
+                    {% if groups | length > 1 %}
+                    <td>{{ row.group or '' }}</td>
+                    {% endif %}
                     <td>{{ row.name }}</td>
                     <td>{{ row.rx }}</td>
                     <td>{{ row.tx }}</td>
@@ -37,16 +51,35 @@
             </tbody>
         </table>
     </div>
-</div>
-<div class="mb-3">
-    <label class="form-label" for="converted-output">Result:</label>
-    <textarea class="form-control" id="converted-output" rows="15" readonly role="textbox">{{ output }}</textarea>
-</div>
-<div class="alert alert-success mb-0">
-    {{ message }}
-    {% if output_filename %}
-    <div class="mt-2">
-        <a href="/downloads/{{ output_filename }}" class="btn btn-sm btn-success" download="{{ output_filename }}">Download Converted File</a>
+    <div class="selection-bar">
+        <button type="submit" class="btn btn-primary" id="convert-selected">Convert selected channels</button>
+        <span id="selection-count" role="status">{{ selected | length }} of {{ rows | length }} selected</span>
     </div>
-    {% endif %}
+</form>
+{% if groups %}
+<div class="alert alert-info hidden" id="selection-changed">The selection has changed. Convert the selected channels to get the new result.</div>
+<div id="conversion-output">
+    {% for group in groups %}
+    {% set output_id = 'converted-output' if loop.first else 'converted-output-%d' % loop.index %}
+    <div class="mb-3">
+        <label class="form-label" for="{{ output_id }}">{% if groups | length > 1 %}Group {{ loop.index }} ({{ group.count }} channel{{ '' if group.count == 1 else 's' }}):{% else %}Result:{% endif %}</label>
+        <textarea class="form-control" id="{{ output_id }}" rows="{{ 15 if groups | length == 1 else 6 }}" readonly role="textbox">{{ group.output }}</textarea>
+        {% if group.filename and groups | length > 1 %}
+        <div class="mt-2">
+            <a href="/downloads/{{ group.filename }}" class="btn btn-sm btn-success" download="{{ group.filename }}">Download Group {{ loop.index }}</a>
+        </div>
+        {% endif %}
+    </div>
+    {% endfor %}
+    <div class="alert alert-success mb-0">
+        {{ message }}
+        {% if groups | length > 1 %}
+        The UV-Pro holds 30 channels per group, so there are {{ groups | length }} groups. Import each one into its own group on the radio.
+        {% elif groups[0].filename %}
+        <div class="mt-2">
+            <a href="/downloads/{{ groups[0].filename }}" class="btn btn-sm btn-success" download="{{ groups[0].filename }}">Download Converted File</a>
+        </div>
+        {% endif %}
+    </div>
 </div>
+{% endif %}

@@ -12,7 +12,7 @@ def test_known_channels():
     )
     result = convert(content, "chirp", "btech")
     columns = ("name", "rx", "tx", "rx_tone", "tx_tone", "mode", "bandwidth", "power", "problems")
-    assert [tuple(row[c] for c in columns) for row in preview_rows(result.channels, "btech")] == [
+    assert [tuple(row[c] for c in columns) for row in preview_rows(result.channels, [[1, 2, 3]])] == [
         ("N5RCA", "146.7800", "146.1800", "", "131.8 Hz", "FM", "25 kHz", "High", []),
         ("NOAA", "162.5500", "Off", "", "", "FM", "12.5 kHz", "Low", []),
         ("DCS", "462.5625", "462.5625", "DCS 047", "DCS 047", "FM", "25 kHz", "Medium", []),
@@ -22,24 +22,22 @@ def test_known_channels():
 def test_suspicious_rows_are_flagged():
     content = "Location,Name,Frequency,Mode\n1,EMPTY,,FM\n2,DIGITAL,440.000000,DMR\n3,GOOD,146.520000,FM\n"
     result = convert(content, "chirp", "btech")
-    empty, digital, good = preview_rows(result.channels, "btech")
+    empty, digital, good = preview_rows(result.channels, [[1, 2, 3]])
     assert empty["problems"] == ["No receive frequency"]
     assert "DMR" in digital["problems"][0]
     assert good["problems"] == []
     assert "No receive frequency (EMPTY)" in result.warning
 
 
-def test_channels_over_the_limit_are_flagged_only_where_it_applies():
-    channels = [Channel(name=str(i), tx_freq_hz=146_520_000, rx_freq_hz=146_520_000) for i in range(31)]
-    flagged = [row["number"] for row in preview_rows(channels, "btech") if row["problems"]]
-    assert flagged == [31]
-    assert not any(row["problems"] for row in preview_rows(channels, "chirp"))
+def test_rows_show_their_group():
+    channels = [Channel(name=name, tx_freq_hz=146_520_000, rx_freq_hz=146_520_000) for name in "ABCD"]
+    assert [row["group"] for row in preview_rows(channels, [[1, 3], [4]])] == [1, None, 1, 2]
 
 
 def test_missing_transmit_frequency_is_flagged():
     content = "title,tx_freq,rx_freq,tx_dis\nBAD,0,146520000,0\nRXONLY,0,146520000,1\n"
     result = convert(content, "btech", "chirp")
-    assert [row["problems"] for row in preview_rows(result.channels, "chirp")] == [["No transmit frequency"], []]
+    assert [row["problems"] for row in preview_rows(result.channels, [[1, 2]])] == [["No transmit frequency"], []]
     assert result.warning == "No transmit frequency (BAD)."
 
 
