@@ -205,6 +205,8 @@ def unescape_name(name):
     return name[1:] if name.startswith("'") and name[1:].startswith(FORMULA_PREFIXES) else name
 
 class BtechGenerator(BaseGenerator):
+    group_size = MAX_CHANNELS
+
     def generate(self, channels: List[Channel]) -> str:
         if not channels:
             return ""

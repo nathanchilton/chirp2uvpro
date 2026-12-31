@@ -33,7 +33,7 @@ It is not the same as [CHIRP's format](chirp_format.md): transmit and receive fr
 
 ## Limits
 
-- The radio holds 30 channels per group. Only the first 30 are converted, with a warning.
+- The radio holds 30 channels per group. The web page makes one file per group. The command line converts only the first 30, with a warning.
 - There is no column for location, skip, duplex or offset, so these aren't written.
 - CHIRP's power in watts becomes `H` (4 W or more), `M` (over 1 W) or `L`.
 - Names starting with `=`, `+`, `-` or `@` get a leading apostrophe, so that spreadsheets don't run them as formulas. It is removed when the file is read by this converter.

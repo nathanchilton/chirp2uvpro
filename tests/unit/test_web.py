@@ -1,4 +1,5 @@
 """Web routes, using Flask's test client. Each client has its own cookies, so it acts as one visitor."""
+import html
 import io
 import os
 import re
@@ -102,14 +103,14 @@ def test_names_are_escaped_in_results_and_history(new_visitor):
 def test_internal_errors_are_not_shown(new_visitor, monkeypatch):
     def fail(*args):
         raise RuntimeError("secret path /srv")
-    monkeypatch.setattr(routes, "convert", fail)
+    monkeypatch.setattr(routes, "convert_in_groups", fail)
     client = new_visitor()
     for response in (upload(client), client.post("/api/convert/paste", data={"content": CHIRP})):
         assert response.status_code == 500
         assert "secret" not in response.text
 
 
-@pytest.mark.parametrize("path", ["/api/convert/upload", "/api/convert/paste", "/api/location"])
+@pytest.mark.parametrize("path", ["/api/convert/upload", "/api/convert/paste", "/api/convert/selection", "/api/location"])
 def test_posts_without_a_csrf_token_are_refused(path):
     response = main.app.test_client().post(path, data={"content": CHIRP})
     assert response.status_code == 400
@@ -171,3 +172,87 @@ def test_new_file_can_be_downloaded_when_nothing_is_kept(new_visitor, monkeypatc
     monkeypatch.setattr(routes, "RETENTION_DAYS", 0)
     client = new_visitor()
     assert client.get(download_link(upload(client))).status_code == 200
+
+
+def many(count):
+    return "Location,Name,Frequency\n" + "".join(f"{i},CH{i},146.52\n" for i in range(1, count + 1))
+
+
+def hidden_fields(response):
+    """What the browser sends back from the preview form, besides the ticked channels."""
+    fields = re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', response.text)
+    return {name: html.unescape(value) for name, value in fields}
+
+
+def ticked(response):
+    return [int(n) for n in re.findall(r'name="channel" value="(\d+)"[^>]* checked', response.text)]
+
+
+def test_long_upload_makes_one_download_per_group(new_visitor):
+    alice, bob = new_visitor(), new_visitor()
+    response = upload(alice, many(61))
+    links = re.findall(r'href="(/downloads/[^"]+)"', response.text)
+    files = [alice.get(link).text.splitlines()[1:] for link in links]
+    assert [len(rows) for rows in files] == [30, 30, 1]
+    assert files[2][0].startswith("CH61,")
+    assert all(bob.get(link).status_code == 404 for link in links)
+    history = alice.get("/api/history/fragment").text
+    assert "mine.csv (group 3 of 3)" in history
+    assert ticked(response) == list(range(1, 62))
+
+
+def test_group_files_expire(new_visitor, storage):
+    client = new_visitor()
+    upload(client, many(31))
+    old = list(storage.glob("converted_*"))
+    assert len(old) == 2
+    for path in old:
+        os.utime(path, (0, 0))
+    upload(client)
+    assert not any(path.exists() for path in old)
+
+
+def test_choosing_channels_from_an_upload(new_visitor):
+    client = new_visitor()
+    content = 'Location,Name,Frequency\n1,"A ""x"" & <b>",146.52\n2,B,146.55\n3,C,146.58\n'
+    first = upload(client, content)
+    response = client.post("/api/convert/selection", data={**hidden_fields(first), "channel": [1, 3]})
+    assert response.status_code == 200
+    rows = client.get(download_link(response)).text.splitlines()[1:]
+    assert len(rows) == 2
+    assert rows[0].startswith('"A ""x"" & <b>",') and rows[1].startswith("C,")
+    # The others are still listed, so they can be added again
+    assert ticked(response) == [1, 3]
+    assert 'value="2"' in response.text
+    assert hidden_fields(response) == hidden_fields(first)
+
+
+def test_choosing_channels_from_pasted_text(new_visitor, storage):
+    client = new_visitor()
+    first = client.post("/api/convert/paste", data={"content": many(31), "output_format": "btech"})
+    assert "Group 2 (1 channel)" in first.text
+    response = client.post("/api/convert/selection", data={**hidden_fields(first), "channel": list(range(2, 32))})
+    assert "Group 2" not in response.text
+    assert "30 of 31 selected" in response.text
+    # Pasted text never makes files
+    assert "/downloads/" not in response.text
+    assert not list(storage.glob("converted_*"))
+
+
+def test_choosing_nothing_keeps_the_table(new_visitor, storage):
+    client = new_visitor()
+    fields = hidden_fields(client.post("/api/convert/paste", data={"content": many(2)}))
+    response = client.post("/api/convert/selection", data={**fields, "input_filename": "a.csv"})
+    assert response.status_code == 200
+    assert "Choose at least one channel" in response.text
+    assert "0 of 2 selected" in response.text
+    assert "converted-output" not in response.text
+    assert not list(storage.glob("converted_*"))
+
+
+def test_bad_selection_requests(new_visitor):
+    client = new_visitor()
+    for data in ({"channel": 1}, {"content": CHIRP, "channel": "<b>"}, {"content": CHIRP, "channel": 1, "output_format": "<b>"}):
+        response = client.post("/api/convert/selection", data=data)
+        assert response.status_code == 400
+        assert "<b>" not in response.text

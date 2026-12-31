@@ -22,6 +22,9 @@ class BaseGenerator(ABC):
     Base class for all generators.
     Converts a list of Channel objects to a specific output format (string).
     """
+    # The most channels that fit in one output, or None if there is no limit
+    group_size: Optional[int] = None
+
     @abstractmethod
     def generate(self, channels: List[Channel]) -> str:
         """
