@@ -1,51 +1,68 @@
-import pytest
+import atexit
 import os
+import shutil
+import socket
 import sqlite3
 import subprocess
+import sys
+import tempfile
 import time
-from tests.integration.config import TEST_PORT, BASE_URL, DB_PATH
+import urllib.request
+from typing import NamedTuple
 
-@pytest.fixture(scope="session", autouse=
-               True)
-def server():
-    """
-    Fixture to start the Flask server before running tests and stop it after.
-    """
-    env = os.environ.copy()
-    env["FLASK_APP"] = "src.app.main:app"
-    env["PYTHONPATH"] = os.getcwd()
-    process = subprocess.Popen(["./venv/bin/python", "-m", "flask", "run", f"--port={TEST_PORT}"], env=env)
-    
-    timeout = 15
-    start_time = time.time()
-    while True:
-        try:
-            import urllib.request
-            urllib.request.urlopen(f"{BASE_URL}/health")
-            break
-        except Exception:
-            if time.time() - start_time > timeout:
-                raise RuntimeError("Server failed to start within timeout")
-            time.sleep(0.5)
-    
-    yield process
-    
-    process.terminate()
-    process.wait()
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# The app reads DATA_DIR when it is imported. Set it before any test module does that, so that
+# tests never touch the database and files of an app that is used locally.
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="chirp2uvpro-tests-")
+atexit.register(shutil.rmtree, os.environ["DATA_DIR"], ignore_errors=True)
+
+
+class Server(NamedTuple):
+    url: str
+    db_path: str
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.fixture(scope="session")
+def server(tmp_path_factory):
+    """Runs the app on a free port, with its own database. Starts when a test first asks for it."""
+    data_dir = tmp_path_factory.mktemp("server-data")
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    process = subprocess.Popen(
+        [sys.executable, "-m", "flask", "--app", "src.app.main:app", "run", f"--port={port}"],
+        cwd=ROOT, env={**os.environ, "PYTHONPATH": ROOT, "DATA_DIR": str(data_dir)},
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            if process.poll() is not None:
+                raise RuntimeError(f"Server stopped with exit code {process.returncode}")
+            try:
+                urllib.request.urlopen(f"{url}/health", timeout=5).close()
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("Server failed to start within timeout")
+                time.sleep(0.1)
+        yield Server(url, str(data_dir / "app.db"))
+    finally:
+        process.terminate()
+        process.wait()
+
 
 @pytest.fixture
-def clear_db():
-    """
-    Fixture to clear the conversion_history table before each test.
-    """
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM conversion_history")
-    conn.commit()
-    conn.close()
-    yield
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM conversion_history")
-    conn.commit()
+def clear_db(server):
+    """Empties the test server's history before a test."""
+    conn = sqlite3.connect(server.db_path)
+    with conn:
+        conn.execute("DELETE FROM conversion_history")
     conn.close()

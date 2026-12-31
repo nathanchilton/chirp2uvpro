@@ -1,14 +1,13 @@
 import pytest
 import os
 from playwright.sync_api import Page, expect
-from tests.e2e.test_conversion_flow import server, BASE_URL
 
-def test_conversion_history_link_works(page: Page, clear_db):
+def test_conversion_history_link_works(page: Page, server, clear_db):
     """
     Test that clicking a link in the Conversion History leads to a valid download.
     """
     # 1. Navigate to the application
-    page.goto(BASE_URL)
+    page.goto(server.url)
 
     # 2. We need to have something in history first. 
     # Since we don't want to rely on existing state, we'll assume there might be some 

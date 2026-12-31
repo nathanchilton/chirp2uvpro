@@ -1,12 +1,11 @@
 from playwright.sync_api import Page, expect
-from tests.e2e.test_conversion_flow import BASE_URL
 
 
-def test_conversion_error_is_shown(page: Page):
+def test_conversion_error_is_shown(page: Page, server):
     """
     HTMX ignores error responses unless told otherwise.
     """
-    page.goto(BASE_URL)
+    page.goto(server.url)
     page.click("#text-tab")
     page.fill('textarea[name="content"]', "column1,column2\nvalue1,value2")
     page.click("#convert-button")

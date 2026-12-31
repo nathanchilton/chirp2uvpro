@@ -1,28 +1,27 @@
 import pytest
 from playwright.sync_api import Page, expect
-from tests.integration.config import BASE_URL
 
-def test_history_display_empty(page: Page, clear_db):
+def test_history_display_empty(page: Page, server, clear_db):
     """
     Test that the empty state message is displayed when no history exists.
     """
-    page.goto(BASE_URL)
+    page.goto(server.url)
     # Check for the empty state message in the history fragment
     empty_state_locator = page.locator(".history-list .text-muted.italic")
     expect(empty_state_locator).to_contain_text("No conversion history found.")
 
-def test_history_display_with_records(page: Page, clear_db):
+def test_history_display_with_records(page: Page, server, clear_db):
     """
     Test that conversion history items are displayed when they exist.
     """
     # 1. Convert a file, since visitors only see their own history
-    page.goto(BASE_URL)
+    page.goto(server.url)
     page.set_input_files('#file-input', "tests/data/test_upload.csv")
     page.click('#upload-button')
     expect(page.locator("#result")).to_contain_text("converted successfully!")
 
     # 2. Reload the application
-    page.goto(BASE_URL)
+    page.goto(server.url)
 
     # 3. Verify the history item is displayed
     history_item = page.locator(".history-list .list-group-item")
