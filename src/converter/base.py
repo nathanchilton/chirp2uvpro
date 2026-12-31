@@ -2,6 +2,9 @@ from abc import ABC, abstractmethod
 from typing import List, Optional
 from .models import Channel
 
+class ConversionError(Exception):
+    """A problem with the input. Its message is shown to the user."""
+
 class BaseParser(ABC):
     """
     Base class for all parsers.

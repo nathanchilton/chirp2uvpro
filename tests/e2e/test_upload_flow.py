@@ -1,16 +1,15 @@
 import pytest
 import os
 from playwright.sync_api import Page, expect
-from tests.e2e.test_conversion_flow import server, BASE_URL
 
 TEST_FILE_PATH = os.path.abspath("tests/e2e/tmp/test_chirp.csv")
 
-def test_conversion_flow_upload_chirps_to_btech(page: Page):
+def test_conversion_flow_upload_chirps_to_btech(page: Page, server):
     """
     Test the full conversion flow using the upload method (CHIRP -> BTECH).
     """
     # 1. Navigate to the application
-    page.goto(BASE_URL)
+    page.goto(server.url)
 
     # 2. Switch to "Upload File" tab
     # In converter_ui.html, the "Upload File" tab has hx-get="/converter-file-ui"

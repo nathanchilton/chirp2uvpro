@@ -1,43 +1,6 @@
 import pytest
-import os
 import re
-import subprocess
-import time
 from playwright.sync_api import Page, expect
-
-TEST_PORT = 5001
-BASE_URL = f"http://localhost:{TEST_PORT}"
-
-@pytest.fixture(scope="session", autouse=True)
-def server():
-    """
-    Fixture to start the Flask server before running tests and stop it after.
-    """
-    # Start the server in a subprocess
-    env = os.environ.copy()
-    env["FLASK_APP"] = "src.app.main:app"
-    env["PYTHONPATH"] = os.path.abspath("src") + os.pathsep + os.getcwd()
-    process = subprocess.Popen(["./venv/bin/python", "-m", "flask", "run", f"--port={TEST_PORT}"], env=env)
-    
-    # Wait for the server to be ready
-    timeout = 15
-    start_time = time.time()
-    while True:
-        try:
-            # Try to connect to the server
-            import urllib.request
-            urllib.request.urlopen(f"{BASE_URL}/health")
-            break
-        except Exception:
-            if time.time() - start_time > timeout:
-                raise RuntimeError("Server failed to start within timeout")
-            time.sleep(0.5)
-    
-    yield process
-    
-    # Shutdown the server
-    process.terminate()
-    process.wait()
 
 @pytest.fixture(autouse=True)
 def intercept_requests(page: Page):
@@ -65,12 +28,12 @@ def intercept_requests(page: Page):
     page.on("response", handle_response)
     yield
 
-def test_conversion_flow_paste_chirp_to_btech(page: Page):
+def test_conversion_flow_paste_chirp_to_btech(page: Page, server):
     """
     Test the full conversion flow using the paste method (CHIRP -> BTECH).
     """
     # 1. Navigate to the application
-    page.goto(BASE_URL)
+    page.goto(server.url)
     
     # 2. Verify initial state (Auto-detect)
     expect(page.locator("#input-format")).to_have_value("auto")
@@ -97,12 +60,12 @@ def test_conversion_flow_paste_chirp_to_btech(page: Page):
     textarea_locator = result_locator.locator('textarea')
     expect(textarea_locator).to_have_value(re.compile(r'title,tx_freq'))
 
-def test_conversion_flow_paste_btech_to_chirp(page: Page):
+def test_conversion_flow_paste_btech_to_chirp(page: Page, server):
     """
     Test the full conversion flow using the paste method (BTECH -> CHIRP).
     """
     # 1. Navigate to the application
-    page.goto(BASE_URL)
+    page.goto(server.url)
     
     # 2. Switch to BTECH mode
     page.select_option("#input-format", "btech")

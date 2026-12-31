@@ -1,8 +1,9 @@
 import csv
+import math
 import pandas as pd
 import io
 from typing import List
-from .base import BaseParser, BaseGenerator
+from .base import BaseParser, BaseGenerator, ConversionError
 from .chirp import ChirpParser
 from .clipboard import channel_from_share_data
 from .models import Channel
@@ -104,68 +105,81 @@ class BtechParser(BaseParser):
 
             channels = []
             for _, row in df.iterrows():
-                try:
-                    ch = Channel()
-                    ch.name = unescape_name(str(row[col_map['name']])) if col_map['name'] and not pd.isna(row[col_map['name']]) else ''
-                    ch.location = str(row[col_map['location']]) if col_map['location'] and not pd.isna(row[col_map['location']]) else ''
-                    ch.skip = is_true(row[col_map['skip']]) if col_map['skip'] and not pd.isna(row[col_map['skip']]) else False
-                    
-                    tx_f = format_freq_to_hz(row[col_map['tx_freq']]) if col_map['tx_freq'] and not pd.isna(row[col_map['tx_freq']]) else 0
-                    rx_f = format_freq_to_hz(row[col_map['rx_freq']]) if col_map['rx_freq'] and not pd.isna(row[col_map['rx_freq']]) else 0
-                    
-                    if rx_f == 0:
-                        rx_f = tx_f
-                    ch.tx_freq_hz = float(tx_f)
-                    ch.rx_freq_hz = float(rx_f)
+                ch = Channel()
+                ch.name = unescape_name(str(row[col_map['name']])) if col_map['name'] and not pd.isna(row[col_map['name']]) else ''
+                ch.location = str(row[col_map['location']]) if col_map['location'] and not pd.isna(row[col_map['location']]) else ''
+                ch.skip = is_true(row[col_map['skip']]) if col_map['skip'] and not pd.isna(row[col_map['skip']]) else False
+                
+                tx_f = read_frequency(ch, row, col_map['tx_freq'], "Unreadable TX frequency '{}'")
+                rx_f = read_frequency(ch, row, col_map['rx_freq'], "Unreadable RX frequency '{}', so the TX frequency is used")
 
-                    # Both frequencies are in the file, so duplex and offset only describe them
-                    ch.duplex, ch.offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
-                    file_duplex = str(row[col_map['duplex']]).strip() if col_map['duplex'] else ''
-                    if file_duplex in ('+', '-') and ch.duplex in ('+', '-') and file_duplex != ch.duplex:
-                        ch.warnings.append(
-                            "Duplex contradicts the TX and RX frequencies. Older versions of this converter "
-                            "swapped TX and RX: if it made this file, convert the original again"
-                        )
+                rx_missing = rx_f == 0
+                if rx_missing:
+                    rx_f = tx_f
+                ch.tx_freq_hz = float(tx_f)
+                ch.rx_freq_hz = float(rx_f)
 
-                    ch.tx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['tx_sub_audio']]) if col_map['tx_sub_audio'] and not pd.isna(row[col_map['tx_sub_audio']]) else 0.0
-                    ch.rx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['rx_sub_audio']]) if col_map['rx_sub_audio'] and not pd.isna(row[col_map['rx_sub_audio']]) else 0.0
-                    if col_map['rx_freq'] and format_freq_to_hz(row[col_map['rx_freq']]) == 0:
-                        ch.rx_sub_audio_hz = ch.tx_sub_audio_hz
+                # Both frequencies are in the file, so duplex and offset only describe them
+                ch.duplex, ch.offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
+                file_duplex = str(row[col_map['duplex']]).strip() if col_map['duplex'] else ''
+                if file_duplex in ('+', '-') and ch.duplex in ('+', '-') and file_duplex != ch.duplex:
+                    ch.warnings.append(
+                        "Duplex contradicts the TX and RX frequencies. Older versions of this converter "
+                        "swapped TX and RX: if it made this file, convert the original again"
+                    )
+
+                ch.tx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['tx_sub_audio']]) if col_map['tx_sub_audio'] and not pd.isna(row[col_map['tx_sub_audio']]) else 0.0
+                ch.rx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['rx_sub_audio']]) if col_map['rx_sub_audio'] and not pd.isna(row[col_map['rx_sub_audio']]) else 0.0
+                if col_map['rx_freq'] and rx_missing:
+                    ch.rx_sub_audio_hz = ch.tx_sub_audio_hz
+                else:
+                    ch.rx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['rx_sub_audio']]) if col_map['rx_sub_audio'] and not pd.isna(row[col_map['rx_sub_audio']]) else 0
+
+                ch.warnings += unusable_tone_warnings(*(
+                    row[col_map[key]] for key in ('tx_sub_audio', 'rx_sub_audio') if col_map[key]
+                ))
+
+                ch.tx_power = normalize_power(str(row[col_map['tx_power']])) if col_map['tx_power'] and not pd.isna(row[col_map['tx_power']]) else 'M'
+                
+                ch.bandwidth_hz = int(read_number(ch, row, col_map['bandwidth'], "Unreadable bandwidth '{}', so 25 kHz is used", 25000))
+                
+                for flag in ['scan', 'talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
+                    col = col_map.get(flag)
+                    if col and not pd.isna(row[col]):
+                        setattr(ch, flag, is_true(row[col]))
                     else:
-                        ch.rx_sub_audio_hz = format_sub_audio_to_hz(row[col_map['rx_sub_audio']]) if col_map['rx_sub_audio'] and not pd.isna(row[col_map['rx_sub_audio']]) else 0
+                        setattr(ch, flag, False)
 
-                    ch.warnings += unusable_tone_warnings(*(
-                        row[col_map[key]] for key in ('tx_sub_audio', 'rx_sub_audio') if col_map[key]
-                    ))
+                rx_mod = str(row[col_map['rx_mod']]) if col_map['rx_mod'] and not pd.isna(row[col_map['rx_mod']]) else 'FM'
+                ch.rx_modulation = 'AM' if rx_mod == 'AM' or rx_mod == '1' else 'FM'
+                
+                tx_mod = str(row[col_map['tx_mod']]) if col_map['tx_mod'] and not pd.isna(row[col_map['tx_mod']]) else 'FM'
+                ch.tx_modulation = 'AM' if tx_mod == 'AM' or tx_mod == '1' else 'FM'
 
-                    ch.tx_power = normalize_power(str(row[col_map['tx_power']])) if col_map['tx_power'] and not pd.isna(row[col_map['tx_power']]) else 'M'
-                    
-                    ch.bandwidth_hz = int(float(row[col_map['bandwidth']])) if col_map['bandwidth'] and not pd.isna(row[col_map['bandwidth']]) else 25000
-                    
-                    for flag in ['scan', 'talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
-                        col = col_map.get(flag)
-                        if col and not pd.isna(row[col]):
-                            setattr(ch, flag, is_true(row[col]))
-                        else:
-                            setattr(ch, flag, False)
-
-                    rx_mod = str(row[col_map['rx_mod']]) if col_map['rx_mod'] and not pd.isna(row[col_map['rx_mod']]) else 'FM'
-                    ch.rx_modulation = 'AM' if rx_mod == 'AM' or rx_mod == '1' else 'FM'
-                    
-                    tx_mod = str(row[col_map['tx_mod']]) if col_map['tx_mod'] and not pd.isna(row[col_map['tx_mod']]) else 'FM'
-                    ch.tx_modulation = 'AM' if tx_mod == 'AM' or tx_mod == '1' else 'FM'
-
-                    channels.append(ch)
-                except Exception as e:
-                    print(f"Error parsing Btech row: {fmt_err(e)}")
-                    continue
+                channels.append(ch)
             return channels
-        except Exception as e:
-            print(f"Error parsing Btest CSV: {fmt_err(e)}")
+        except pd.errors.EmptyDataError:
             return []
+        except Exception as e:
+            raise ConversionError(
+                "This BTECH data can't be read. It may be damaged or incomplete, or a row may have too many values."
+            ) from e
 
-def fmt_err(e):
-    return str(e)
+def read_number(ch, row, col, warning, default):
+    """Reads a cell. If it holds something other than a number, warns and returns the default."""
+    if not col or pd.isna(row[col]):
+        return default
+    try:
+        number = float(row[col])
+    except ValueError:
+        number = math.nan
+    if math.isfinite(number):
+        return number
+    ch.warnings.append(warning.format(row[col]))
+    return default
+
+def read_frequency(ch, row, col, warning):
+    return format_freq_to_hz(read_number(ch, row, col, warning, 0))
 
 # The UV-Pro holds 30 channels per group
 MAX_CHANNELS = 30

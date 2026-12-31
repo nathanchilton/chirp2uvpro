@@ -2,13 +2,11 @@ import re
 
 from playwright.sync_api import Page, expect
 
-from tests.e2e.test_conversion_flow import BASE_URL, server
 
-
-def test_choose_channels_from_a_long_upload(page: Page):
+def test_choose_channels_from_a_long_upload(page: Page, server):
     page.on("dialog", lambda dialog: dialog.dismiss())
     rows = "".join(f'{i},"CH, {i}",146.52\r\n' for i in range(1, 32))
-    page.goto(BASE_URL)
+    page.goto(server.url)
     page.set_input_files("#file-input", {
         "name": "long.csv", "mimeType": "text/csv", "buffer": ("Location,Name,Frequency\r\n" + rows).encode(),
     })

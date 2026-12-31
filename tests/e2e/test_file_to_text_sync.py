@@ -2,17 +2,16 @@ import pytest
 import os
 import re
 from playwright.sync_api import Page, expect
-from tests.e2e.test_conversion_flow import BASE_URL
 
 TEST_FILE_PATH = os.path.abspath("tests/e2e/tmp/test_chirp.csv")
 EXPECTED_CONTENT = "Channel,Name,Frequency,Duplex,Tone,Dtune,Skip,Mode\n1,Test,146.520,0,None,None,0,FM"
 
-def test_file_upload_syncs_to_text_area(page: Page):
+def test_file_upload_syncs_to_text_area(page: Page, server):
     """
     Test that uploading a file automatically populates the text input textarea.
     """
     # 1. Navigate to the application
-    page.goto(BASE_URL)
+    page.goto(server.url)
 
     # 2. Switch to "Upload File" tab
     page.click('#upload-tab')

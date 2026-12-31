@@ -8,7 +8,7 @@ import io
 
 import pytest
 
-from src.converter.btech import BtechParser
+from src.converter.btech import BTECH_COLUMNS, BtechParser
 from src.converter.chirp import ChirpGenerator, ChirpParser
 from src.converter.logic import convert, convert_format
 from src.converter.models import Channel
@@ -75,6 +75,23 @@ def test_uv_pro_export_to_chirp():
     actual = {row["Name"]: row for row in csv.DictReader(io.StringIO(output))}["N5RCA"]
     for column in ("Frequency", "Duplex", "Offset"):
         assert actual[column] == expected[column]
+
+
+def test_btech_reference_file_is_a_real_export():
+    """Known values, so that the file can't be replaced by this converter's own output unnoticed."""
+    with open("tests/data/ham_and_gmrs.csv") as f:
+        rows = list(csv.reader(f))
+    assert rows[0] == BTECH_COLUMNS
+    assert len(rows) == 31
+    # A repeater that transmits on 146.780 and listens on 146.180, so the radio does the opposite
+    assert rows[1] == ["N5RCA", "146180000", "146780000", "13180", "0", "H", "25000", "1", "0", "0", "1", "0", "0", "0", "0", "0"]
+
+
+def test_sample_from_old_version_is_reported():
+    with open("tests/data/old_version_btech_output.csv") as f:
+        channels = {ch.name: ch for ch in BtechParser().parse(f.read())}
+    assert "swapped TX and RX" in channels["N5RCA"].warnings[0]
+    assert not any("swapped" in warning for warning in channels["2MCALL"].warnings)
 
 
 def test_file_from_old_version_with_swapped_frequencies_is_reported():

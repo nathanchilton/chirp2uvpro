@@ -7,7 +7,7 @@ The goal is to establish a robust, "universal" internal format for radio frequen
 **Objective:** Understand the nuances, differences, and overlaps between the existing reference formats.
 
 1.1 **Examine Reference Files**
-- Read `tests/data/example_btech_format.csv`.
+- Read `tests/data/ham_and_gmrs.csv`.
 - Read `tests/data/example_chirp_format.csv`.
 - Read `tests/data/example_clipboard_format.txt`.
 - Identify common channels (e.g., "N5RCA", "2MCALL") to use as anchors for comparison.

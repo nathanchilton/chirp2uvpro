@@ -1,4 +1,5 @@
 from typing import NamedTuple
+from .base import ConversionError
 from .parsers import (
     ClipboardParser,
     ChirpParser,
@@ -35,10 +36,6 @@ def detect_format(content: str) -> str:
     if 'frequency' in columns:
         return 'chirp'
     return 'auto'
-
-class ConversionError(Exception):
-
-    pass
 
 PARSERS = {'chirp': ChirpParser, 'btech': BtechParser, 'clipboard': ClipboardParser}
 GENERATORS = {'chirp': ChirpGenerator, 'btech': BtechGenerator, 'clipboard': ClipboardGenerator}

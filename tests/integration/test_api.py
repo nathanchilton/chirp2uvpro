@@ -1,37 +1,36 @@
 import pytest
 import requests
 import re
-from tests.integration.config import BASE_URL
 
 @pytest.fixture
-def api():
+def api(server):
     """
     A requests session that has loaded the page, so it has the session cookie and CSRF token
     """
     session = requests.Session()
-    page = session.get(BASE_URL).text
+    page = session.get(server.url).text
     session.headers["X-CSRFToken"] = re.search(r'name="csrf-token" content="([^"]+)"', page).group(1)
     return session
 
-def test_api_paste_400_no_content(api):
+def test_api_paste_400_no_content(api, server):
     """
     Test POST /api/convert/paste with no content
     """
     data = {"content": "", "input_format": "auto", "output_format": "btech"}
-    response = api.post(f"{BASE_URL}/api/convert/paste", json=data)
+    response = api.post(f"{server.url}/api/convert/paste", json=data)
     assert response.status_code == 400
     assert "No content provided" in response.text
 
-def test_api_paste_400_invalid_input_format(api):
+def test_api_paste_400_invalid_input_format(api, server):
     """
     Test POST /api/convert/paste with invalid input_format
     """
     data = {"content": "some content", "input_format": "invalid_format", "output_format": "btech"}
-    response = api.post(f"{BASE_URL}/api/convert/paste", json=data)
+    response = api.post(f"{server.url}/api/convert/paste", json=data)
     assert response.status_code == 400
     assert "Unsupported input format" in response.text
 
-def test_api_paste_form_encoded_chirp_to_btech(api):
+def test_api_paste_form_encoded_chirp_to_btech(api, server):
     """
     Test POST /api/convert/paste with form-encoded data (chirp_to_btech)
     """
@@ -40,11 +39,11 @@ def test_api_paste_form_encoded_chirp_to_btech(api):
         'input_format': 'chirp',
         'output_format': 'btech'
     }
-    response = api.post(f"{BASE_URL}/api/convert/paste", data=data)
+    response = api.post(f"{server.url}/api/convert/paste", data=data)
     assert response.status_code == 200
     assert "converted successfully!" in response.text
 
-def test_api_paste_form_encoded_btech_to_chirp(api):
+def test_api_paste_form_encoded_btech_to_chirp(api, server):
     """
     Test POST /api/convert/paste with form-encoded data (btech_to_chirp)
     """
@@ -53,11 +52,11 @@ def test_api_paste_form_encoded_btech_to_chirp(api):
         'input_format': 'btech',
         'output_format': 'chirp'
     }
-    response = api.post(f"{BASE_URL}/api/convert/paste", data=data)
+    response = api.post(f"{server.url}/api/convert/paste", data=data)
     assert response.status_code == 200
     assert "converted successfully!" in response.text
 
-def test_api_paste_json_valid(api):
+def test_api_paste_json_valid(api, server):
     """
     Test POST /api/convert/paste with JSON payload (valid)
     """
@@ -66,18 +65,18 @@ def test_api_paste_json_valid(api):
         'input_format': 'chirp',
         'output_format': 'btech'
     }
-    response = api.post(f"{BASE_URL}/api/convert/paste", json=data)
+    response = api.post(f"{server.url}/api/convert/paste", json=data)
     assert response.status_code == 200
     assert "converted successfully!" in response.text
 
-def test_api_upload_success(api):
+def test_api_upload_success(api, server):
     """
     Test POST /api/convert/upload with a valid CSV file
     """
     with open("tests/data/test_upload.csv", "rb") as f:
         files = {"file": ("test_upload.csv", f, "text/csv")}
         data = {'input_format': 'chirp', 'output_format': 'btech'}
-        response = api.post(f"{BASE_URL}/api/convert/upload", files=files, data=data)
+        response = api.post(f"{server.url}/api/convert/upload", files=files, data=data)
     
     print(f"Response text: {response.text}")
     assert response.status_code == 200
