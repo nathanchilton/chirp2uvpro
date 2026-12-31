@@ -68,6 +68,13 @@ Channels with `scan` off are written with `Skip` = `S`, because CHIRP doesn't us
 
 Files written by this converter end with `Scan`, `TalkAround`, `Mute`, `Sign`, `TxDis`, `Bclo` and `PreDeEmphBypass` (`0` or `1`). They aren't part of CHIRP's format. They keep the UV-Pro's settings when a file is converted to CHIRP and back.
 
+Two more columns hold values that CHIRP has no place for. They are empty on other channels, and a warning is given when one is used:
+
+- `TxFrequency`: the transmit frequency in MHz of a channel with transmit off (`Duplex` = `off`), if it differs from `Frequency`.
+- `TxMode`: `FM` or `AM`, if transmit differs from receive. `Mode` is then the receive mode.
+
+CHIRP ignores the extra columns, and leaves them out when it saves the file.
+
 ## Example
 
 Receives on 146.78 MHz, and transmits on 146.18 MHz with a 131.8 Hz tone:
