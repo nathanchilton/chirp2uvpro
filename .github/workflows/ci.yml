@@ -4,12 +4,20 @@ on:
   pull_request:
     branches:
       - '**'
+  push:
+    branches:
+      - main
 
 jobs:
   test:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 is what the Docker image uses
+        python-version: ['3.11', '3.12']
 
     steps:
       - name: Checkout code
@@ -18,7 +26,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
           cache: 'pip'
 
       - name: Create virtual environment and install dependencies
@@ -27,8 +35,8 @@ jobs:
           venv/bin/pip install --upgrade pip
           venv/bin/pip install -r requirements-dev.txt
 
-      - name: Install Playwright browsers
-        run: venv/bin/playwright install --with-deps
+      - name: Install Chromium for the browser tests
+        run: venv/bin/playwright install --with-deps chromium
 
       - name: Run tests
-        run: venv/bin/pytest tests/unit/ tests/integration/
+        run: venv/bin/pytest tests
