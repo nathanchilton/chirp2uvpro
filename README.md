@@ -134,6 +134,10 @@ python src/cli/main.py convert --from <format> --to <format> [options]
 *   `--output <file>`: Path to the output file (defaults to `stdout`).
 *   `--clipboard-format <format>`: (Only for clipboard output) The format for clipboard output (`json` or `csv`). Defaults to `json`.
 
+The CLI reads UTF-8 (with or without a BOM) and falls back to Windows-1252,
+just like the web app. It writes UTF-8. If conversion fails or finds no
+channels, the command exits with an error and leaves `--output` untouched.
+
 #### Examples:
 
 **Convert CHIRP to BTECH:**

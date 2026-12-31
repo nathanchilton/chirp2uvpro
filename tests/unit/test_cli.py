@@ -35,3 +35,55 @@ def test_warnings_go_to_stderr_not_into_the_output():
     )
     assert "first 30 of 35 channels" in result.stderr
     assert result.stdout.startswith("title,tx_freq") and len(result.stdout.splitlines()) == 31
+
+
+@pytest.mark.parametrize("source_format, data", [
+    ("chirp", b""),
+    ("btech", b'BTECH UV{"chs":[{"n":"T","rf":"146.52"'),
+])
+def test_failed_conversion_keeps_output(tmp_path, source_format, data):
+    target = tmp_path / "existing.csv"
+    target.write_bytes(b"keep me\r\n")
+    result = subprocess.run(
+        [sys.executable, SCRIPT, "convert", "--from", source_format, "--to", "btech",
+         "--output", str(target)],
+        input=data, capture_output=True,
+    )
+    assert result.returncode != 0
+    assert result.stderr and not result.stdout
+    assert target.read_bytes() == b"keep me\r\n"
+
+
+def test_convert_in_place_reads_windows_1252_before_writing(tmp_path):
+    path = tmp_path / "channels.csv"
+    path.write_bytes(CHIRP.replace("N5RCA", "Café €").encode("cp1252"))
+    subprocess.run(
+        [sys.executable, SCRIPT, "convert", "--from", "chirp", "--to", "btech",
+         "--input", str(path), "--output", str(path)],
+        check=True,
+    )
+    assert "Café €,146180000,146780000," in path.read_text(encoding="utf-8")
+
+
+def test_piped_conversion_preserves_names_and_line_endings():
+    result = subprocess.run(
+        [sys.executable, SCRIPT, "convert", "--from", "chirp", "--to", "chirp"],
+        env={**os.environ, "PYTHONIOENCODING": "ascii"},
+        input=CHIRP.replace("N5RCA", "Café €").encode("cp1252"), capture_output=True, check=True,
+    )
+    assert "Café €" in result.stdout.decode("utf-8")
+    assert b"\r\r\n" not in result.stdout
+
+
+@pytest.mark.parametrize("fmt, start", [
+    ("json", '{"chs":'),
+    ("csv", "name,tx_freq_hz,rx_freq_hz,"),
+])
+def test_clipboard_format_on_pipes(fmt, start):
+    result = subprocess.run(
+        [sys.executable, SCRIPT, "convert", "--from", "chirp", "--to", "clipboard",
+         "--input", "-", "--output", "-", "--clipboard-format", fmt],
+        input=CHIRP, text=True, capture_output=True, check=True,
+    )
+    assert result.stdout.startswith("Copy this text and start BTECH UV" + start)
+    assert "N5RCA" in result.stdout
