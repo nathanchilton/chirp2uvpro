@@ -1,10 +1,12 @@
 """CHIRP's Mode column gives modulation and bandwidth; TStep is only the tuning step."""
 import csv
 import io
+import json
 
 import pytest
 
 from src.converter.chirp import ChirpGenerator, ChirpParser
+from src.converter.logic import convert_format
 from src.converter.models import Channel
 
 HEADER = "Location,Name,Frequency,Duplex,Offset,Tone,Mode,TStep,Skip,Power"
@@ -47,3 +49,40 @@ def test_chirp_skip(skip, expected):
     assert channels[0].skip is expected
     [row] = csv.DictReader(io.StringIO(ChirpGenerator().generate(channels)))
     assert row["Skip"] == ("S" if expected else "")
+
+
+@pytest.mark.parametrize("scan, skip, expected", [
+    (None, "", True),
+    (None, "S", False),
+    (None, "P", True),
+    ("", "S", False),
+    ("0", "", False),
+    ("0", "S", False),
+    ("1", "", True),
+    ("1", "S", True),
+])
+def test_scan_comes_from_skip_unless_the_file_has_a_scan_column(scan, skip, expected):
+    content = f"{HEADER}\n1,TEST,146.520000,,0.600000,,FM,5.00,{skip},5.0W"
+    if scan is not None:
+        content = content.replace("Power", "Power,Scan").replace("5.0W", f"5.0W,{scan}")
+
+    btech, _ = convert_format(content, "chirp", "btech")
+    [row] = csv.DictReader(io.StringIO(btech))
+    assert row["scan(0=OFF/1=ON)"] == str(int(expected))
+
+    clipboard, _ = convert_format(content, "chirp", "clipboard")
+    [entry] = json.loads(clipboard[clipboard.index("{"):])["chs"]
+    assert entry.get("s", 0) == int(expected)
+
+
+@pytest.mark.parametrize("scan, skip", [(True, ""), (False, "S")])
+def test_scan_is_written_to_chirp_as_skip_and_survives_the_round_trip(scan, skip):
+    output = ChirpGenerator().generate(
+        [Channel(name="TEST", tx_freq_hz=146_520_000, rx_freq_hz=146_520_000, scan=scan)]
+    )
+    [row] = csv.DictReader(io.StringIO(output))
+    assert (row["Skip"], row["Scan"]) == (skip, str(int(scan)))
+    assert ChirpParser().parse(output)[0].scan is scan
+    # CHIRP leaves out our Scan column when it saves the file
+    without_scan = output.replace(",Scan,", ",Other,")
+    assert ChirpParser().parse(without_scan)[0].scan is scan

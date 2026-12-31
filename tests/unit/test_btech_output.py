@@ -18,14 +18,14 @@ def test_output_is_identical_to_a_file_exported_by_the_app():
 
 
 def test_chirp_repeater_matches_the_app_export():
-    """N5RCA is in both the CHIRP sample and the app export. Sign and scan aren't in CHIRP files."""
+    """N5RCA is in both the CHIRP sample and the app export. Sign isn't in CHIRP files."""
     with open("tests/data/example_chirp_format.csv") as f:
         output, _ = convert_format(f.read(), "chirp", "btech")
     with open("tests/data/ham_and_gmrs.csv") as f:
         expected = next(row for row in csv.DictReader(f) if row["title"] == "N5RCA")
     actual = next(row for row in csv.DictReader(io.StringIO(output)) if row["title"] == "N5RCA")
     for column in BTECH_COLUMNS:
-        if not column.startswith(("sign", "scan")):
+        if not column.startswith("sign"):
             assert actual[column] == expected[column], column
 
 

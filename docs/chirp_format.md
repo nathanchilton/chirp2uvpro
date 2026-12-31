@@ -22,7 +22,7 @@ The CSV format that [CHIRP](https://chirpmyradio.com) imports and exports. Code:
 | `CrossMode` | For `Cross` mode: transmit type, `->`, receive type. |
 | `Mode` | `FM`, `NFM`, `AM` or `NAM`. The `N` modes are narrow (12.5 kHz). |
 | `TStep` | Tuning step in kHz. It is **not** the bandwidth, and is ignored. |
-| `Skip` | `S` to skip the channel when scanning. |
+| `Skip` | `S` to skip the channel when scanning, see below. |
 | `Power` | Transmit power, such as `5.0W`. |
 | `Comment`, `URCALL`, `RPT1CALL`, `RPT2CALL`, `DVCODE` | Ignored, and written empty. |
 
@@ -51,6 +51,18 @@ Unused columns still hold defaults such as `88.5` and `023`, so they mean nothin
 | `Cross` | The part of `CrossMode` before `->`: `Tone` uses `rToneFreq`, `DTCS` uses `DtcsCode` | The part after `->`: `Tone` uses `cToneFreq`, `DTCS` uses `RxDtcsCode` |
 
 `TSQL-R` and `DTCS-R` aren't supported: no tones are set, and a warning is given. Reversed DCS polarity can't be carried over, so the normal code is used, with a warning.
+
+### Skip and scan
+
+The UV-Pro has the opposite setting, `scan`. When a CHIRP file is read:
+
+| `Scan` (extra column) | `Skip` | UV-Pro `scan` |
+| --- | --- | --- |
+| missing or empty | `S` | off |
+| missing or empty | anything else, such as empty or `P` (priority) | on |
+| `0` or `1` | any | the `Scan` value |
+
+Channels with `scan` off are written with `Skip` = `S`, because CHIRP doesn't use the `Scan` column.
 
 ## Extra columns
 

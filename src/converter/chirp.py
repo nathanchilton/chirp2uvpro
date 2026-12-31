@@ -56,8 +56,12 @@ class ChirpParser(BaseParser):
             # CHIRP writes "S" for skip. Older versions of this converter wrote "1".
             ch.skip = row.get('skip', '').upper() == 'S' or is_true(row.get('skip', ''))
 
+            # CHIRP has only Skip. ChirpGenerator adds Scan, which then decides.
+            scan = row.get('scan', '')
+            ch.scan = is_true(scan) if scan else not ch.skip
+
             # Flags aren't part of CHIRP's format. ChirpGenerator adds them (as "TalkAround").
-            for flag in ['scan', 'talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
+            for flag in ['talk_around', 'pre_de_emph_bypass', 'sign', 'tx_dis', 'bclo', 'mute']:
                 value = row.get(flag.replace('_', ''), row.get(flag, ''))
                 if is_true(value):
                     setattr(ch, flag, True)
@@ -174,7 +178,8 @@ class ChirpGenerator(BaseGenerator):
             ch_row['Power'] = format_power_to_chirp(ch.tx_power)
             
             ch_row.update({
-                 'Skip': 'S' if ch.skip else '',
+                 # CHIRP doesn't use our Scan column, so Skip has to say it too
+                 'Skip': 'S' if ch.skip or not ch.scan else '',
                  'Scan': '1' if ch.scan else '0',
                  'TalkAround': '1' if ch.talk_around else '0',
                  'Mute': '1' if ch.mute else '0',

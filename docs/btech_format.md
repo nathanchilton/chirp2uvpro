@@ -15,7 +15,7 @@ It is not the same as [CHIRP's format](chirp_format.md): transmit and receive fr
 | `rx_sub_audio(CTCSS=freq/DCS=number)` | Tone or code needed to open the squelch. |
 | `tx_power(H/M/L)` | High, medium or low power. |
 | `bandwidth(12500/25000)` | Bandwidth in Hz. |
-| `scan(0=OFF/1=ON)` | Include the channel when scanning. |
+| `scan(0=OFF/1=ON)` | Include the channel when scanning. The opposite of CHIRP's `Skip`, see [CHIRP's format](chirp_format.md#skip-and-scan). |
 | `talk around(0=OFF/1=ON)` | Talk-around. |
 | `pre_de_emph_bypass(0=OFF/1=ON)` | Bypass pre-emphasis and de-emphasis. |
 | `sign(0=OFF/1=ON)` | Signaling. |
