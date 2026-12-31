@@ -16,6 +16,13 @@ CONTENT_PREFIXES = [
     'BWE/BTECH JSON', 'BWE/BCR JSON', 'BWE/BTECH CSV', 'B1TECH UV', 'BTECH UV',
 ]
 
+def decode_input(data: bytes) -> str:
+    """CHIRP and the UV-Pro app write UTF-8. Spreadsheets may save as Windows-1252 instead."""
+    try:
+        return data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return data.decode('cp1252', errors='replace')
+
 def detect_format(content: str) -> str:
     """Recognises a format by its header. Returns 'auto' if it matches none of them."""
     content = (content or '').strip().lstrip('\ufeff')
@@ -149,17 +156,19 @@ def parse_channels(content: str, input_format: str) -> list:
     except Exception as e:
         raise ConversionError(str(e))
 
-def make_generator(output_format: str):
+def make_generator(output_format: str, *, clipboard_format: str = 'json'):
     if output_format not in GENERATORS:
         raise ConversionError(f"Unsupported output format: {output_format}")
+    if output_format == 'clipboard':
+        return GENERATORS[output_format](format=clipboard_format)
     return GENERATORS[output_format]()
 
-def convert(content: str, input_format: str, output_format: str) -> Conversion:
+def convert(content: str, input_format: str, output_format: str, *, clipboard_format: str = 'json') -> Conversion:
     """Like convert_format, but also returns the channels."""
     channels = parse_channels(content, input_format) if content else []
     if not channels:
         return Conversion("", None, [])
-    generator = make_generator(output_format)
+    generator = make_generator(output_format, clipboard_format=clipboard_format)
     try:
         return Conversion(generator.generate(channels), collect_warnings(channels, generator), channels)
     except Exception as e:

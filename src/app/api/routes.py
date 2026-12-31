@@ -5,7 +5,7 @@ import time
 import uuid
 from flask import Blueprint, current_app, request, jsonify, render_template
 from werkzeug.exceptions import HTTPException
-from converter.logic import convert_in_groups, ConversionError
+from converter.logic import convert_in_groups, ConversionError, decode_input
 from converter.preview import preview_rows
 from app.visitor import visitor_id
 from database import DATA_DIR, get_db_connection
@@ -36,13 +36,6 @@ def delete_expired():
     with conn:
         conn.execute("DELETE FROM conversion_history WHERE timestamp < datetime(?, 'unixepoch')", (cutoff,))
     conn.close()
-
-def decode_upload(data):
-    """CHIRP and the UV-Pro app write UTF-8. Spreadsheets may save as Windows-1252 instead."""
-    try:
-        return data.decode('utf-8-sig')
-    except UnicodeDecodeError:
-        return data.decode('cp1252', errors='replace')
 
 def record_conversion(input_filename, output_filename, warning):
     conn = get_db_connection()
@@ -121,7 +114,7 @@ def upload_file():
 
     try:
         return convert_and_render(
-            decode_upload(file.read()), request.form, 'File uploaded and converted successfully!', file.filename)
+            decode_input(file.read()), request.form, 'File uploaded and converted successfully!', file.filename)
     except ConversionError as e:
         return alert(f'Conversion Error: {e}', 400)
     except Exception:
