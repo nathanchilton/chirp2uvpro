@@ -8,7 +8,7 @@ from src.converter.logic import ConversionError, convert_format, detect_format
     ("US CA Railroad Channels.csv", "chirp"),
     ("test_upload.csv", "chirp"),
     ("ham_and_gmrs.csv", "btech"),
-    ("example_btech_format.csv", "btech"),
+    ("old_version_btech_output.csv", "btech"),
     ("example_clipboard_format.txt", "clipboard"),
 ])
 def test_sample_files(file_name, expected):
