@@ -12,9 +12,9 @@ This application provides a bi-directional conversion tool for radio channel lis
 *   **Auto-detection:** Automatically detect the input format when "Auto-detect" is selected.
 *   **Bi-directional:** Convert from any of the three formats to any other.
 *   **File Handling:** Ability to upload/download CSV files.
-*   **Preview:** Shows the converted channels, and flags the ones that need checking.
+*   **Preview:** Shows the converted channels, flags the ones that need checking, and lets you choose which ones to include.
 *   **Private History:** Conversion history and downloads are only available to the browser that made them. Uploaded files are not stored. Converted files and history are deleted after 7 days.
-*   **Channel Limiting:** Automatically handles the BTECH UV-Pro limit of 30 channels by truncating files with more than 30 entries and issuing a warning to the user.
+*   **Channel Limiting:** The BTECH UV-Pro holds 30 channels per group, so the web page splits a longer list into one file per group. The command line converts only the first 30, with a warning.
 *   **Interactive Input:** Features a text area for copying/pasting CSV content.
 *   **User Interface:** Built with HTMX for dynamic interactivity and styled with a modern CSS framework.
 *   **Testing:** Includes a comprehensive suite of unit tests to ensure correct and prevent regressions.
@@ -98,7 +98,7 @@ Uploads and pasted text are limited to 2 MB.
 1.  **Upload/Paste:** Upload a CSV file or paste content into the "Text Input" tab.
 2.  **Configure Formats:** Select the input format (or Auto-detect) and the desired output format.
 3.  **Convert:** Initiate the conversion process.
-4.  **Check the Preview:** Read any warnings, and check the flagged channels.
+4.  **Check the Preview:** Read any warnings, and check the flagged channels. To leave some out, untick them and press "Convert selected channels".
 5.  **View Results:** Download the converted file or copy the result from the text area.
 6.  **History:** Review your past conversions on the page.
 

@@ -5,7 +5,7 @@ import time
 import uuid
 from flask import Blueprint, current_app, request, jsonify, render_template
 from werkzeug.exceptions import HTTPException
-from converter.logic import convert, ConversionError
+from converter.logic import convert_in_groups, ConversionError
 from converter.preview import preview_rows
 from app.visitor import visitor_id
 from database import DATA_DIR, get_db_connection
@@ -60,16 +60,56 @@ def health_check():
 def alert(message, status, level='danger'):
     return render_template('partials/alert.html', message=message, level=level), status
 
-def convert_request(content, form):
-    """Converts using the formats named in a request. Returns (output, warning, preview rows)."""
+def save_output(output, group=None):
+    """Saves a converted file and returns its name."""
+    suffix = f'_group{group}' if group else ''
+    filename = f'converted_{uuid.uuid4()}{suffix}.csv'
+    with open(os.path.join(UPLOAD_FOLDER, filename), 'w', encoding='utf-8') as f:
+        f.write(output)
+    return filename
+
+def convert_and_render(content, form, message, input_filename=None, selected=None):
+    """Converts using the formats named in a request. Files are only saved if input_filename is given."""
     input_format = form.get('input_format', 'auto')
     output_format = form.get('output_format', 'btech')
     if input_format not in INPUT_FORMATS:
         raise ConversionError('Unsupported input format')
     if output_format not in OUTPUT_FORMATS:
         raise ConversionError('Unsupported output format')
-    result = convert(content, input_format, output_format)
-    return result.output, result.warning, preview_rows(result.channels, output_format)
+
+    result = convert_in_groups(content, input_format, output_format, selected)
+    if not result.channels:
+        return alert('Conversion produced no content', 200, 'info')
+
+    groups = [{'output': group.output, 'count': len(group.channel_numbers)} for group in result.groups]
+    if groups:
+        # Before saving, so that a RETENTION_DAYS of 0 doesn't delete the new files
+        delete_expired()
+        if input_filename is None:
+            record_conversion('pasted_content', 'pasted_content', result.warning)
+        else:
+            split = len(groups) > 1
+            for number, group in enumerate(groups, start=1):
+                group['filename'] = save_output(group['output'], number if split else None)
+                label = f'{input_filename} (group {number} of {len(groups)})' if split else input_filename
+                record_conversion(label, group['filename'], result.warning)
+
+    numbers = [group.channel_numbers for group in result.groups]
+    every_number = set(range(1, len(result.channels) + 1))
+    return render_template(
+        'partials/result.html',
+        message=message,
+        warning=result.warning,
+        groups=groups,
+        rows=preview_rows(result.channels, numbers),
+        # Kept when nothing was converted, so that the choice can be corrected
+        selected=every_number if selected is None else selected & every_number,
+        # Sent back with the chosen channels, because uploads are not stored
+        content=content,
+        input_format=input_format,
+        output_format=output_format,
+        input_filename=input_filename,
+    )
 
 @api_bp.route('/convert/upload', methods=['POST'])
 def upload_file():
@@ -78,34 +118,10 @@ def upload_file():
     file = request.files['file']
     if file.filename == '':
         return alert('No selected file', 400)
-    
-    try:
-        output_csv, warning, rows = convert_request(decode_upload(file.read()), request.form)
-        
-        if not output_csv:
-            return alert('Conversion produced no content', 200, 'info')
-        
-        # Before saving, so that a RETENTION_DAYS of 0 doesn't delete the new file
-        delete_expired()
 
-        # Create output filename
-        output_filename = f"converted_{uuid.uuid4()}.csv"
-        output_path = os.path.join(UPLOAD_FOLDER, output_filename)
-        
-        with open(output_path, 'w', encoding='utf-8') as f:
-            f.write(output_csv)
-            
-        record_conversion(file.filename, output_filename, warning)
-        
-        return render_template(
-            'partials/result.html',
-            message='File uploaded and converted successfully!',
-            output=output_csv,
-            output_filename=output_filename,
-            warning=warning,
-            rows=rows,
-        )
-        
+    try:
+        return convert_and_render(
+            decode_upload(file.read()), request.form, 'File uploaded and converted successfully!', file.filename)
     except ConversionError as e:
         return alert(f'Conversion Error: {e}', 400)
     except Exception:
@@ -117,26 +133,9 @@ def paste_conversion():
     try:
         data = request.get_json() if request.is_json else request.form
         content = data.get('content', '')
-
         if not content:
             return alert('No content provided', 400)
-        
-        output_csv, warning, rows = convert_request(content, data)
-        
-        if not output_csv:
-            return alert('Conversion produced no content', 200, 'info')
-
-        delete_expired()
-        record_conversion('pasted_content', 'pasted_content', warning)
-        
-        return render_template(
-            'partials/result.html',
-            message='Content pasted and converted successfully!',
-            output=output_csv,
-            warning=warning,
-            rows=rows,
-        )
-
+        return convert_and_render(content, data, 'Content pasted and converted successfully!')
     except ConversionError as e:
         return alert(f'Conversion Error: {e}', 400)
     except HTTPException:
@@ -144,6 +143,28 @@ def paste_conversion():
     except Exception:
         current_app.logger.exception('Paste conversion failed')
         return alert('Something went wrong while converting the content.', 500)
+
+@api_bp.route('/convert/selection', methods=['POST'])
+def convert_selection():
+    """Converts the channels chosen in the preview of an earlier upload or paste."""
+    try:
+        form = request.form
+        content = form.get('content', '')
+        if not content:
+            return alert('No content provided', 400)
+        try:
+            selected = {int(number) for number in form.getlist('channel')}
+        except ValueError:
+            return alert('Unknown channel number', 400)
+        return convert_and_render(
+            content, form, 'Selected channels converted successfully!', form.get('input_filename'), selected)
+    except ConversionError as e:
+        return alert(f'Conversion Error: {e}', 400)
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception('Selection conversion failed')
+        return alert('Something went wrong while converting the channels.', 500)
 
 
 @api_bp.route('/location', methods=['POST'])

@@ -1,4 +1,3 @@
-from .btech import MAX_CHANNELS
 from .models import Channel
 from .utils import is_dcs_code, normalize_power
 
@@ -14,15 +13,18 @@ def channel_problems(ch: Channel) -> list[str]:
     return problems
 
 
-def preview_rows(channels: list[Channel], output_format: str) -> list[dict]:
-    """Describes converted channels for people to check before they download them."""
+def preview_rows(channels: list[Channel], groups: list[list[int]]) -> list[dict]:
+    """
+    Describes channels for people to check before they download them.
+
+    groups has the channel numbers in each group, counting from 1.
+    """
+    group_of = {number: index for index, numbers in enumerate(groups, start=1) for number in numbers}
     rows = []
     for number, ch in enumerate(channels, start=1):
-        problems = channel_problems(ch)
-        if output_format == 'btech' and number > MAX_CHANNELS:
-            problems.append(f"Left out: over the limit of {MAX_CHANNELS} channels")
         rows.append({
             'number': number,
+            'group': group_of.get(number),
             'name': ch.name,
             'rx': _mhz(ch.rx_freq_hz),
             'tx': 'Off' if ch.tx_dis else _mhz(ch.tx_freq_hz),
@@ -31,7 +33,7 @@ def preview_rows(channels: list[Channel], output_format: str) -> list[dict]:
             'mode': ch.rx_modulation,
             'bandwidth': f"{ch.bandwidth_hz / 1000:g} kHz",
             'power': {'H': 'High', 'M': 'Medium', 'L': 'Low'}[normalize_power(ch.tx_power)],
-            'problems': problems,
+            'problems': channel_problems(ch),
         })
     return rows
 
