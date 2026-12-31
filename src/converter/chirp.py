@@ -89,6 +89,9 @@ class ChirpParser(BaseParser):
             duplex = ''
 
         ch.tx_freq_hz = tx_freq_from_duplex(ch.rx_freq_hz, duplex, offset_hz)
+        if duplex == 'off':
+            # Our own column, for what "off" has no place for
+            ch.tx_freq_hz = float(format_freq_to_hz(row.get('txfrequency'))) or ch.rx_freq_hz
         ch.duplex, ch.offset_hz = duplex_from_freqs(ch.tx_freq_hz, ch.rx_freq_hz)
 
     def _parse_mode(self, ch, row):
@@ -97,7 +100,9 @@ class ChirpParser(BaseParser):
         if mode not in CHIRP_MODES:
             ch.warnings.append(f"Mode '{mode}' isn't supported, so the channel is set to FM")
         ch.rx_modulation, ch.bandwidth_hz = CHIRP_MODES.get(mode, ('FM', 25000))
-        ch.tx_modulation = ch.rx_modulation
+        # Our own column, only filled in if transmit differs
+        tx_mode = row.get('txmode', '').upper()
+        ch.tx_modulation = tx_mode if tx_mode in ('FM', 'AM') else ch.rx_modulation
 
     def _parse_tones(self, ch, row):
         """Tone says which of the tone and code columns apply; the rest hold unused defaults.
@@ -187,6 +192,8 @@ class ChirpGenerator(BaseGenerator):
                  'TxDis': '1' if ch.tx_dis else '0',
                  'Bclo': '1' if ch.bclo else '0',
                  'PreDeEmphBypass': '1' if ch.pre_de_emph_bypass else '0',
+                 'TxFrequency': f'{ch.tx_freq_hz / 1_000_000:.6f}' if self._loses_tx_frequency(ch) else '',
+                 'TxMode': ch.tx_modulation if ch.tx_modulation != ch.rx_modulation else '',
                  'Comment': '',
                  'URCALL': '',
                  'RPT1CALL': '',
@@ -200,7 +207,7 @@ class ChirpGenerator(BaseGenerator):
             return ""
             
         output_df = pd.DataFrame(rows)
-        chirp_cols = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneFreq', 'DtcsCode', 'DtcsPolarity', 'RxDtcsCode', 'CrossMode', 'Mode', 'TStep', 'Skip', 'Power', 'Comment', 'URCALL', 'RPT1CALL', 'RPT2CALL', 'DVCODE', 'Scan', 'TalkAround', 'Mute', 'Sign', 'TxDis', 'Bclo', 'PreDeEmphBypass']
+        chirp_cols = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneFreq', 'DtcsCode', 'DtcsPolarity', 'RxDtcsCode', 'CrossMode', 'Mode', 'TStep', 'Skip', 'Power', 'Comment', 'URCALL', 'RPT1CALL', 'RPT2CALL', 'DVCODE', 'Scan', 'TalkAround', 'Mute', 'Sign', 'TxDis', 'Bclo', 'PreDeEmphBypass', 'TxFrequency', 'TxMode']
         
         for col in chirp_cols:
             if col not in output_df.columns:
@@ -209,6 +216,24 @@ class ChirpGenerator(BaseGenerator):
         output_df = output_df[chirp_cols]
 
         return output_df.to_csv(index=False)
+
+    @staticmethod
+    def _loses_tx_frequency(ch):
+        return ch.tx_dis and ch.tx_freq_hz > 0 and ch.tx_freq_hz != ch.rx_freq_hz
+
+    def check(self, channels: List[Channel]) -> List[str]:
+        warnings = []
+        if any(self._loses_tx_frequency(ch) for ch in channels):
+            warnings.append(
+                "CHIRP can't store a transmit frequency for channels with transmit off. It is in the extra column "
+                "TxFrequency, which this converter reads but CHIRP drops when it saves the file."
+            )
+        if any(ch.tx_modulation != ch.rx_modulation for ch in channels):
+            warnings.append(
+                "CHIRP can't use AM in one direction and FM in the other, so Mode is the receive mode. The transmit mode "
+                "is in the extra column TxMode, which this converter reads but CHIRP drops when it saves the file."
+            )
+        return warnings
 
     def _tone_columns(self, tx, rx):
         """The reverse of _parse_tones. Unused columns get CHIRP's own defaults."""

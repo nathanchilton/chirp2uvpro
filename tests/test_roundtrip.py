@@ -58,6 +58,8 @@ class TestLosslessRoundTrip(unittest.TestCase):
         self.assertEqual(btech_channels_back[0].name, 'Test Channel')
         self.assertEqual(btech_channels_back[0].skip, False)
         self.assertEqual(btech_channels_back[0].location, '1')
+        self.assertEqual(btech_channels_back[0].rx_modulation, 'AM')
+        self.assertEqual(btech_channels_back[0].tx_modulation, 'FM')
 
 if __name__ == "__main__":
     unittest.main()
